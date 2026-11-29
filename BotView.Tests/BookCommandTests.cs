@@ -4,7 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using BotView.Services.Commands;
+using BotView.Services.OrderBooks.Commands;
 using BotView.Windows;
 
 namespace BotView.Tests;

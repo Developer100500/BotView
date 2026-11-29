@@ -1,7 +1,7 @@
 using System.Windows.Input;
 using CommandBinding = BotView.Models.CommandBinding;
 
-namespace BotView.Services.Commands;
+namespace BotView.Services.OrderBooks.Commands;
 
 /// <summary>Declares every book command independently of any trading provider.</summary>
 public static class BookCommandCatalog

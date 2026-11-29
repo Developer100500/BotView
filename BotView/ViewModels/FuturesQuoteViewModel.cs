@@ -24,10 +24,17 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
     public FuturesQuoteViewModel(IQuoteProvider provider) =>
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
 
+    /// <summary>The latest formatted futures price, or an em dash when the quote is unavailable.</summary>
     public string PriceText { get => _priceText; private set => Set(ref _priceText, value); }
     //public string DirectionText { get => _directionText; private set => Set(ref _directionText, value); }
+
+    /// <summary>The change in points and percent from the 9:30 a.m. New York open or the previous close.</summary>
     public string ChangeText { get => _changeText; private set => Set(ref _changeText, value); }
+
+    /// <summary>The quote source and any delay indicator, loading message, or retrieval error.</summary>
     public string StatusText { get => _statusText; private set => Set(ref _statusText, value); }
+
+    /// <summary>The foreground color that indicates whether the price rose, fell, or has no displayed change.</summary>
     public string ChangeColor { get => _changeColor; private set => Set(ref _changeColor, value); }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -43,14 +50,16 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
 
         try
         {
-            var quote = await _provider.GetQuoteAsync(Symbol, _lifetime.Token);
+            MarketQuote quote = await _provider.GetQuoteAsync(Symbol, _lifetime.Token);
             if (_disposed) return;
 
             PriceText = quote.LastPrice.ToString("N2", DisplayCulture);
-            var morningMovement = MorningMovementCalculator.Calculate(quote);
-            var movement = morningMovement ?? (quote.PreviousClose is > 0
+
+            PriceMovement? morningMovement = MorningMovementCalculator.Calculate(quote);
+            PriceMovement? movement = morningMovement ?? (quote.PreviousClose is > 0
                 ? new PriceMovement(quote.PreviousClose.Value, quote.LastPrice, quote.AsOf)
                 : null);
+
             if (movement is null)
             {
                 StatusText = $"{quote.Source} (No reference price)";
@@ -65,13 +74,7 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
                     $"({movement.ChangePercent.ToString("+0.00;-0.00;0.00", DisplayCulture)}%)";
             }
 
-            //var localTime = quote.AsOf.ToLocalTime().ToString("dd.MM HH:mm", DisplayCulture);
             var source = quote.IsDelayed ? $"{quote.Source} (delayed)" : quote.Source;
-            //var reference = morningMovement is not null
-            //    ? $"От 09:30 NY {movement!.ReferencePrice.ToString("N2", DisplayCulture)}"
-            //    : movement is not null
-            //        ? $"От предыдущего закрытия {movement.ReferencePrice.ToString("N2", DisplayCulture)}"
-            //        : "Нет цены для сравнения";
             StatusText = $"{source}";
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)

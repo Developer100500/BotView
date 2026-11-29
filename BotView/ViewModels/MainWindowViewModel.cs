@@ -149,7 +149,10 @@ namespace BotView.ViewModels
         public ObservableCollection<TradingPairModel> favTradingPairs { get; }
         public ObservableCollection<string> SearchResults { get; }
         public ObservableCollection<string> ComparisonSearchResults { get; }
+
+        /// <summary>The futures quote widget, or <see langword="null"/> when no quote provider is configured.</summary>
         public FuturesQuoteViewModel? FuturesQuote { get; }
+
         public MarketMoversViewModel MarketMovers { get; }
 
         public string SelectedExchange

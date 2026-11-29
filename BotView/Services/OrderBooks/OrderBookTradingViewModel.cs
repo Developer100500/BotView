@@ -9,6 +9,8 @@ public sealed partial class OrderBookViewModel
     private TradingSessionManager? _tradingManager;
     private TradingAccountSession? _trading;
     private TradingAccountProfile? _selectedAccount;
+
+    /// <summary>True while an order or leverage request is awaiting the exchange, blocking edits and a second submit.</summary>
     private bool _tradeBusy;
     private bool _bindingAccount;
     private bool _postOnly;
@@ -19,7 +21,7 @@ public sealed partial class OrderBookViewModel
     private Task _bindTask = Task.CompletedTask;
 
     public TradingEnvironment Environment { get; private set; }
-    public string EnvironmentText => IsQuik ? "QUIK · только чтение" : Environment == TradingEnvironment.Testnet ? "Testnet" : "MAINNET · live trading";
+    public string EnvironmentText => IsQuik ? "QUIK · read-only" : Environment == TradingEnvironment.Testnet ? "Testnet" : "MAINNET · live trading";
     public bool IsQuik => Market is TradingMarket.MoexShares or TradingMarket.MoexFutures;
     public bool IsFutures => Market is TradingMarket.UsdtFutures or TradingMarket.MoexFutures;
     public InstrumentKey TradingInstrument => _listedInstrument?.Key ?? new(Exchange, IsFutures ? "futures" : "spot", "", Symbol);
@@ -411,8 +413,12 @@ public sealed partial class OrderBookViewModel
                 ? new LimitOrderRequest(TradingInstrument, side, input.Quantity, input.Price, PostOnly, ReduceOnly, SelectedPositionSide)
                 : null;
             var market = new MarketOrderRequest(TradingInstrument, side, input.Quantity, ReduceOnly, SelectedPositionSide);
+
+            // Read the window's cancellation token before scheduling the worker.
+            // Closing the window can dispose the token source before the worker starts.
             var token = _stop.Token;
-            var result = limit is not null
+
+			var result = limit is not null
                 ? await Task.Run(() => service.CreateLimitOrderAsync(limit, token))
                 : await Task.Run(() => service.CreateMarketOrderAsync(market, token));
 

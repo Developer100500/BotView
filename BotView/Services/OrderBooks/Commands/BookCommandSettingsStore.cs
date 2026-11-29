@@ -5,7 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using CommandBinding = BotView.Models.CommandBinding;
 
-namespace BotView.Services.Commands;
+namespace BotView.Services.OrderBooks.Commands;
 
 /// <summary>Persists validated, detached settings; invalid imports never replace the current document.</summary>
 public sealed class BookCommandSettingsStore

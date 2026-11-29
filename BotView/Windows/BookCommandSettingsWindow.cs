@@ -6,7 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using BotView.Services.Commands;
+using BotView.Services.OrderBooks.Commands;
 using Microsoft.Win32;
 using CommandBinding = BotView.Models.CommandBinding;
 

@@ -3,9 +3,9 @@ using System.Windows.Threading;
 using BotView.ViewModels;
 using BotView.Models;
 using BotView.Services;
-using BotView.Services.Commands;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using BotView.Services.OrderBooks.Commands;
 
 namespace BotView.Windows;
 
@@ -46,11 +46,11 @@ public partial class OrderBookWindow : Window
             CommandStatus.Text = $"Настройки команд не загружены: {ex.Message}";
         }
         CommandSettingsButton.Click += (_, _) => OpenInstrumentSettings();
-        HotkeysButton.Click += (_, _) =>
-        {
-            try { new HotkeysSettingsWindow(App.BookCommands) { Owner = this }.ShowDialog(); _commands?.Reload(); }
-            catch (Exception ex) { CommandStatus.Text = ex.Message; }
-        };
+        //HotkeysButton.Click += (_, _) =>
+        //{
+        //    try { new HotkeysSettingsWindow(App.BookCommands) { Owner = this }.ShowDialog(); _commands?.Reload(); }
+        //    catch (Exception ex) { CommandStatus.Text = ex.Message; }
+        //};
         Deactivated += (_, _) => _commands?.Reset();
         Ladder.LostKeyboardFocus += (_, _) => _commands?.Reset();
         Ladder.MouseLeave += (_, _) => { if (_commands?.ActiveMode is not null) _commands.Reset(); };

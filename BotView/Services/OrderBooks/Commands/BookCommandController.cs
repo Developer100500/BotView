@@ -1,6 +1,6 @@
 using System.Windows.Input;
 
-namespace BotView.Services.Commands;
+namespace BotView.Services.OrderBooks.Commands;
 
 public interface ICommandInvocationHandler
 {

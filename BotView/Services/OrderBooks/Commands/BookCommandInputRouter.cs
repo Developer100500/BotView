@@ -6,7 +6,7 @@ using System.Windows.Media;
 using BotView.Views;
 using BotView.Windows;
 
-namespace BotView.Services.Commands;
+namespace BotView.Services.OrderBooks.Commands;
 
 /// <summary>Routes only foreground WPF input; has no global keyboard hook or trading dependency.</summary>
 public sealed class BookCommandInputRouter : IDisposable

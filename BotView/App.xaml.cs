@@ -7,7 +7,7 @@ using BotView.Configuration;
 using BotView.Services;
 using BotView.Services.Integrations.Ccxt;
 using BotView.Services.Integrations.Quik;
-using BotView.Services.Commands;
+using BotView.Services.OrderBooks.Commands;
 
 namespace BotView
 {
@@ -19,7 +19,10 @@ namespace BotView
         public static IExchangeLogger ExchangeLogger { get; private set; } = null!;
         public static IDataProviderLogger DataProviderLogger { get; private set; } = null!;
         public static IMarketDataService MarketDataService { get; private set; } = null!;
+
+        /// <summary>The provider initialized at startup for the futures quote widget.</summary>
         public static IQuoteProvider QuoteProvider { get; private set; } = null!;
+
         public static ICoinInfoProvider CoinInfoProvider { get; private set; } = null!;
         public static IOrderBookService OrderBookService { get; } = new OrderBookService();
         public static ITradingAccountStore TradingAccounts { get; } = new TradingAccountStore();

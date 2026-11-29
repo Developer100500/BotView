@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using BotView.Models;
@@ -32,6 +34,45 @@ public class FuturesQuoteTests
         Assert.Equal(5000m, quote.Bars[0].Open);
         Assert.Equal(12.5m, MorningMovementCalculator.Calculate(quote)!.ChangePoints);
         Assert.Equal(0.25m, MorningMovementCalculator.Calculate(quote)!.ChangePercent);
+    }
+
+    // Verifies that each response shape without usable intraday bars still displays the price and previous-close change.
+    [Theory]
+    [InlineData("")]
+    [InlineData(""", "timestamp":[1790690400]""")]
+    [InlineData(""", "timestamp":[1790690400],"indicators":{"quote":[]}""")]
+    [InlineData(""", "timestamp":[1790690400],"indicators":{"quote":[{}]}""")]
+    [InlineData(""", "timestamp":[9223372036854775807],"indicators":{"quote":[{"open":[5000]}]}""")]
+    public async Task Widget_ShowsPriceWithoutIntradayBars(string intradayFields)
+    {
+        var json = $$$"""
+            {"chart":{"result":[{"meta":{"regularMarketPrice":5012.5,"chartPreviousClose":4995,"regularMarketTime":1790690400}{{{intradayFields}}}}],"error":null}}
+            """;
+        using var client = new HttpClient(new StubHandler(json));
+        using var widget = new FuturesQuoteViewModel(new YahooFinanceQuoteProvider(client));
+
+        await widget.RefreshAsync();
+
+        Assert.Equal(5012.5m.ToString("N2", CultureInfo.GetCultureInfo("ru-RU")), widget.PriceText);
+        Assert.Equal("+17,50 pts. (+0,35%)", widget.ChangeText);
+        Assert.Equal("Yahoo Finance (delayed)", widget.StatusText);
+    }
+
+    // Verifies that a response with incomplete quote metadata or error details produces a useful provider error.
+    [Theory]
+    [InlineData("{}", "Yahoo Finance returned no quote data.")]
+    [InlineData("""{"chart":{"result":[{"meta":{}}]}}""", "Yahoo Finance returned an invalid price.")]
+    [InlineData("""{"chart":{"result":[{"meta":{"regularMarketPrice":5012.5}}]}}""", "Yahoo Finance returned an invalid quote time.")]
+    [InlineData("""{"chart":{"error":{"code":"Not Found"}}}""", "Yahoo Finance: Not Found")]
+    public async Task YahooProvider_ReportsUnavailableQuote(string json, string message)
+    {
+        using var client = new HttpClient(new StubHandler(json));
+        var provider = new YahooFinanceQuoteProvider(client);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(
+            () => provider.GetQuoteAsync("ES=F", TestContext.Current.CancellationToken));
+
+        Assert.Equal(message, error.Message);
     }
 
     [Theory]
