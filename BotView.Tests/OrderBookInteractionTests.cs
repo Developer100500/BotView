@@ -106,6 +106,80 @@ public sealed class OrderBookInteractionTests
         Assert.Equal(1, fixture.Sent[0].Quantity);
     }
 
+    /// <summary>A settings update between draft preparation and dispatch invalidates the pending submit.</summary>
+    [Fact]
+    public async Task AccountRevisionChangeBeforeDispatchDoesNotSendAnOrder()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ReadyAsync();
+        Assert.True(fixture.Book.CanTrade);
+        var revision = fixture.Manager.Revision;
+
+        fixture.Book.PropertyChanged += (_, _) =>
+        {
+            if (!fixture.Book.IsTradeEditable && fixture.Manager.Revision == revision)
+            {
+                fixture.Store.Save(fixture.Store.Settings);
+            }
+        };
+
+        await fixture.Book.TradeAsync(OrderSide.Buy);
+
+        Assert.Empty(fixture.Sent);
+        Assert.False(fixture.Book.CanTrade);
+        Assert.Contains("No order was sent", fixture.Book.TradeStatus);
+    }
+
+    /// <summary>A session bound to a different account, network or market cannot receive a book order.</summary>
+    [Theory]
+    [InlineData("account")]
+    [InlineData("network")]
+    [InlineData("market")]
+    public async Task MismatchedAccountRouteDoesNotSendAnOrder(string difference)
+    {
+        await using var fixture = new Fixture();
+        await fixture.ReadyAsync();
+        var account = fixture.Adapter.Object.Account;
+        fixture.Adapter.SetupGet(s => s.Account).Returns(difference switch
+        {
+            "account" => account with { ConnectionId = Guid.NewGuid().ToString() },
+            "network" => account with { Environment = TradingEnvironment.Production },
+            _ => account with { Market = TradingMarket.UsdtFutures }
+        });
+
+        Assert.False(fixture.Book.CanTrade);
+        await fixture.Book.TradeAsync(OrderSide.Sell);
+
+        Assert.Empty(fixture.Sent);
+        Assert.Contains("does not match this order book", fixture.Book.TradeStatus);
+    }
+
+    /// <summary>An ambiguous result identifies the original order and remains visible during an automatic rebind.</summary>
+    [Fact]
+    public async Task UnknownOutcomeShowsHowToCheckTheOrderAndDoesNotResend()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ReadyAsync();
+        fixture.Adapter.Setup(s => s.CreateLimitOrderAsync(It.IsAny<LimitOrderRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TradingServiceException(new TradingError("OutcomeUnknown", "Transport timed out.")));
+
+        fixture.Book.MouseTrading = true;
+        await fixture.Book.ClickLevelAsync(Row(90, OrderBookSide.Bid));
+
+        Assert.Contains("Buy Limit 1 @ 90", fixture.Book.TradeStatus);
+        Assert.Contains("BTC/USDT · Fake (binance, Testnet)", fixture.Book.TradeStatus);
+        Assert.Contains("order outcome is unknown", fixture.Book.TradeStatus);
+        Assert.Contains("Check Orders and Executions", fixture.Book.TradeStatus);
+        Assert.True(fixture.Book.IsTradeEditable);
+
+        fixture.Store.Save(fixture.Store.Settings);
+        fixture.Book.Refresh();
+        await fixture.ReadyAsync();
+
+        Assert.Contains("order outcome is unknown", fixture.Book.TradeStatus);
+        fixture.Adapter.Verify(s => s.CreateLimitOrderAsync(It.IsAny<LimitOrderRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     /// <summary>Missing fresh public prices, an invalid draft or retired keys must never initiate an order.</summary>
     [Theory]
     [InlineData("stale")]
@@ -414,6 +488,7 @@ public sealed class OrderBookInteractionTests
             using (var credentials = new AccountCredentials("fake", "fake")) Keys.Write(Profile.Id, credentials);
             var account = new TradingAccountContext(Profile.Id.ToString(), "Fake", "binance", Profile.Environment, Profile.Market);
             Adapter.SetupGet(s => s.Account).Returns(account);
+            Adapter.SetupGet(s => s.CanExecuteTrades).Returns(true);
             Adapter.Setup(s => s.FetchInstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((InstrumentKey key, CancellationToken _) => new Instrument(key, key.SecurityId, "Fake",
                     QuantityUnit: futures ? QuantityUnit.Contracts : QuantityUnit.BaseAsset,

@@ -115,8 +115,7 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
     public string PriceText { get => _priceText; set { _priceText = value; Changed(); } }
     public string AmountText { get => _amountText; set { _amountText = value; Changed(); } }
     public string TradeStatus => _tradeStatus;
-    public bool CanTrade => !IsQuik && !_disposed && !_tradeBusy && !_bindingAccount && _trading?.Current.Connected == true
-        && TradingInputValid;
+    public bool CanTrade => TradingInputHint.Length == 0;
     public RelayCommand BuyCommand { get; }
     public RelayCommand SellCommand { get; }
     public RelayCommand CenterCommand { get; }

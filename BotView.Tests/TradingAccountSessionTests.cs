@@ -18,6 +18,7 @@ public sealed class TradingAccountSessionTests
     private static Mock<ITradingService> Adapter(TradingAccountProfile? profile = null)
     {
         var adapter = new Mock<ITradingService>();
+        adapter.SetupGet(s => s.CanExecuteTrades).Returns(true);
         var account = new TradingAccountContext(profile?.Id.ToString() ?? "profile", "Fake", "binance",
             TradingEnvironment.Testnet, profile?.Market ?? TradingMarket.CryptoSpot);
         adapter.SetupGet(s => s.Account).Returns(account);
@@ -150,6 +151,27 @@ public sealed class TradingAccountSessionTests
         session.Suspend();
         Assert.False(session.Current.Connected);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.CreateMarketOrderAsync(new(Key, OrderSide.Buy, 1)));
+    }
+
+    /// <summary>Tracking one listing cannot authorize an order on another listing or on a read-only adapter.</summary>
+    [Fact]
+    public async Task SessionRejectsUntrackedInstrumentsAndReadOnlyAdapters()
+    {
+        var adapter = Adapter();
+        await using var session = new TradingAccountSession(adapter.Object);
+        await session.TrackAsync(Key);
+        var other = Key with { SecurityId = "ETH/USDT" };
+
+        var error = await Assert.ThrowsAsync<TradingServiceException>(
+            () => session.CreateLimitOrderAsync(new LimitOrderRequest(other, OrderSide.Buy, 1, 100)));
+        Assert.Equal("InstrumentNotTracked", error.Error.Code);
+
+        adapter.SetupGet(s => s.CanExecuteTrades).Returns(false);
+        await Assert.ThrowsAsync<NotSupportedException>(
+            () => session.CreateMarketOrderAsync(new MarketOrderRequest(Key, OrderSide.Buy, 1)));
+
+        adapter.Verify(s => s.CreateLimitOrderAsync(It.IsAny<LimitOrderRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        adapter.Verify(s => s.CreateMarketOrderAsync(It.IsAny<MarketOrderRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     /// <summary>Closing supervision disposes the adapter without requesting cancellation.</summary>

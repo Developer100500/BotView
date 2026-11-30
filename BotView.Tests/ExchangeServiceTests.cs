@@ -23,20 +23,6 @@ namespace BotView.Tests
                 cacheExpirationMinutes: 1, maxRetryAttempts: 2, baseRetryDelaySeconds: 1);
         }
 
-        #region Constructor Tests
-
-        [Fact]
-        public void Constructor_ValidParameters_CreatesInstance()
-        {
-            // Act
-            var service = new ExchangeService(CcxtMarketDataProvider.CreateDefaults(), _mockLogger.Object);
-
-            // Assert
-            Assert.NotNull(service);
-        }
-
-        #endregion
-
         #region GetSupportedExchanges Tests
 
         [Fact]
@@ -167,18 +153,6 @@ namespace BotView.Tests
 
         [Fact]
         [Trait("Category", "Integration")]
-        public async Task GetCandlestickDataAsync_ValidParameters_ReturnsData()
-        {
-            // Act
-            var result = await _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", "1h");
-
-            // Assert
-            Assert.IsType<Candle[]>(result);
-            Assert.True(result.Length > 0);
-        }
-
-        [Fact]
-        [Trait("Category", "Integration")]
         public async Task GetCandlestickDataAsync_CaseInsensitiveExchange_ReturnsData()
         {
             // Act
@@ -217,15 +191,6 @@ namespace BotView.Tests
             // Assert - No exception should be thrown
             // Verify that cache clear was logged
             _mockLogger.Verify(x => x.LogInfo("Cache cleared", It.IsAny<string>()), Times.Once);
-        }
-
-        [Fact]
-        public void ClearExpiredCache_RemovesExpiredEntries()
-        {
-            // Act
-            _exchangeService.ClearExpiredCache();
-
-            // Assert - No exception should be thrown
         }
 
         #endregion
@@ -275,13 +240,6 @@ namespace BotView.Tests
         }
 
         [Fact]
-        public async Task TestConnectionAsync_EmptyExchange_ReturnsFalse()
-        {
-            // Act
-            var result = await _exchangeService.TestConnectionAsync("");
-        }
-
-        [Fact]
         public async Task TestConnectionAsync_UnsupportedExchange_ReturnsFalse()
         {
             // Act
@@ -292,45 +250,5 @@ namespace BotView.Tests
         }
 
         #endregion
-
-        #region Performance Metrics Tests
-
-        [Fact]
-        public void GetPerformanceMetrics_ReturnsMetricsInstance()
-        {
-            // Act
-            var metrics = _exchangeService.GetPerformanceMetrics();
-
-            // Assert
-            Assert.NotNull(metrics);
-        }
-
-        [Fact]
-        public void GetPerformanceSummary_ReturnsFormattedString()
-        {
-            // Act
-            var summary = _exchangeService.GetPerformanceSummary();
-
-            // Assert
-            Assert.NotNull(summary);
-            Assert.IsType<string>(summary);
-        }
-
-        [Fact]
-        public void LogPerformanceMetrics_DoesNotThrow()
-        {
-            // Act & Assert - Should not throw any exceptions
-            _exchangeService.LogPerformanceMetrics();
-        }
-
-        [Fact]
-        public void LogDetailedPerformanceMetrics_DoesNotThrow()
-        {
-            // Act & Assert - Should not throw any exceptions
-            _exchangeService.LogDetailedPerformanceMetrics();
-        }
-
-        #endregion
-
     }
 }

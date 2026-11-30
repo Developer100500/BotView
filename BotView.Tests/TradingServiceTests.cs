@@ -432,6 +432,7 @@ public sealed class TradingServiceTests
         var key = new InstrumentKey("binance", "spot", "", "BTC/USDT");
         var error = await Assert.ThrowsAsync<TradingServiceException>(() => service.CreateMarketOrderAsync(new(key, OrderSide.Buy, 1)));
         Assert.Equal(1, native.Calls);
+        Assert.Equal("OutcomeUnknown", error.Error.Code);
         Assert.Contains("outcome is unknown", error.Message);
         Assert.DoesNotContain("signed url", error.Message);
     }

@@ -269,22 +269,38 @@ public sealed class TradingAccountSession : IAsyncDisposable
     }
 
     /// <summary>Sends one explicit limit request and schedules a read-only refresh.</summary>
-    public async Task<OrderSnapshot> CreateLimitOrderAsync(LimitOrderRequest request, CancellationToken ct = default)
-    {
-        _stop.Token.ThrowIfCancellationRequested();
-        var order = await _service.CreateLimitOrderAsync(request with { Hedged = Hedged }, ct).ConfigureAwait(false);
-        lock (_sync) _orders[order.Reference] = order;
-        await RefreshAfterActionAsync(request.Instrument, ct).ConfigureAwait(false);
-        return order;
-    }
+    public Task<OrderSnapshot> CreateLimitOrderAsync(LimitOrderRequest request, CancellationToken ct = default) =>
+        SubmitOrderAsync(request.Instrument, token => _service.CreateLimitOrderAsync(request with { Hedged = Hedged }, token), ct);
 
     /// <summary>Sends one explicit market request and schedules a read-only refresh.</summary>
-    public async Task<OrderSnapshot> CreateMarketOrderAsync(MarketOrderRequest request, CancellationToken ct = default)
+    public Task<OrderSnapshot> CreateMarketOrderAsync(MarketOrderRequest request, CancellationToken ct = default) =>
+        SubmitOrderAsync(request.Instrument, token => _service.CreateMarketOrderAsync(request with { Hedged = Hedged }, token), ct);
+
+    /// <summary>Allows dispatch only for a tracked instrument on a writable, active session.</summary>
+    private async Task<OrderSnapshot> SubmitOrderAsync(InstrumentKey instrument,
+        Func<CancellationToken, Task<OrderSnapshot>> submit, CancellationToken ct)
     {
-        _stop.Token.ThrowIfCancellationRequested();
-        var order = await _service.CreateMarketOrderAsync(request with { Hedged = Hedged }, ct).ConfigureAwait(false);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
+        linked.Token.ThrowIfCancellationRequested();
+
+        if (!CanExecuteTrades)
+        {
+            throw new NotSupportedException("The selected connection is read-only.");
+        }
+
+        lock (_sync)
+        {
+            if (!_orderInputs.ContainsKey(instrument))
+            {
+                throw new TradingServiceException(new TradingError("InstrumentNotTracked",
+                    "The trading session is not connected to this instrument. No order was sent."));
+            }
+        }
+
+        linked.Token.ThrowIfCancellationRequested();
+        var order = await submit(linked.Token).ConfigureAwait(false);
         lock (_sync) _orders[order.Reference] = order;
-        await RefreshAfterActionAsync(request.Instrument, ct).ConfigureAwait(false);
+        await RefreshAfterActionAsync(instrument, linked.Token).ConfigureAwait(false);
         return order;
     }
 

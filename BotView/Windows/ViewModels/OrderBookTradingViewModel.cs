@@ -13,6 +13,7 @@ public sealed partial class OrderBookViewModel
     /// <summary>True while an order or leverage request is awaiting the exchange, blocking edits and a second submit.</summary>
     private bool _tradeBusy;
     private bool _bindingAccount;
+    private string? _accountBindingError;
     private bool _postOnly;
     private int _accountGeneration;
     private int _managerRevision = -1;
@@ -93,7 +94,8 @@ public sealed partial class OrderBookViewModel
             Changed();
         }
     }
-    public string AccountStatus => _bindingAccount ? "Connecting account…" : _trading?.Current.Message ?? "Select an account with keys stored in memory.";
+    public string AccountStatus => _bindingAccount ? "Connecting account…"
+        : _accountBindingError ?? _trading?.Current.Message ?? "Select an account with API keys.";
     public string AccountConnectionText => _bindingAccount ? "Account: connecting…"
         : _trading?.Current.Connected == true ? "Account: connected" : "Account: disconnected";
     public string AccountIdentity => _trading is null ? "" : _trading.Account.AccountId.StartsWith("key:", StringComparison.Ordinal)
@@ -177,23 +179,47 @@ public sealed partial class OrderBookViewModel
         return (quantity, price);
     }
 
-    public string TradingInputHint
-    {
-        get
-        {
-            if (_bindingAccount) return "Connecting account…";
-            if (IsQuik) return "QUIK: только чтение. Новые команды вызывают заглушки.";
-            if (_trading is null) return "Select an account with API keys.";
-            if (!_trading.Current.Connected) return "Reconnect the trading account.";
-            if (IsFutures && _hedged is null) return "The exchange did not report whether this account is in one-way or hedge mode.";
-            if (_tradeBusy) return "Waiting for the exchange response…";
-            try { PreparedInput(); return ""; }
-            catch (ArgumentException ex) { return ex.Message; }
-            catch (Exception) { return "Could not format order quantity or price."; }
-        }
-    }
+    public string TradingInputHint => ValidateOrderInput(out _);
 
-    private bool TradingInputValid => TradingInputHint.Length == 0;
+    /// <summary>Checks the current book, account and draft for both command availability and submission.</summary>
+    private string ValidateOrderInput(out (decimal Quantity, decimal Price) input)
+    {
+        input = default;
+
+        if (_disposed) return "The order book is closed.";
+        if (IsQuik) return "QUIK: только чтение. Новые команды вызывают заглушки.";
+        if (_tradeBusy) return "Waiting for the exchange response…";
+        if (_bindingAccount) return "Connecting account…";
+        if (_accountBindingError is not null) return _accountBindingError;
+        if (_tradingManager is null || _selectedAccount is null || _trading is null) return "Select an account with API keys.";
+        if (_managerRevision != _tradingManager.Revision) return "Account settings changed. Wait for the account to reconnect.";
+        if (!_trading.Current.Connected) return "Reconnect the trading account.";
+        if (!_trading.CanExecuteTrades) return "The selected connection is read-only.";
+
+        var account = _trading.Account;
+        var instrument = TradingInstrument;
+        if (account.ConnectionId != _selectedAccount.Id.ToString() || account.Venue != Exchange ||
+            account.Environment != Environment || account.Market != Market)
+        {
+            return "The connected account does not match this order book.";
+        }
+
+        if (instrument.Venue != Exchange || instrument.Market != (IsFutures ? "futures" : "spot") ||
+            instrument.SecurityId != Symbol || string.IsNullOrWhiteSpace(instrument.SecurityId))
+        {
+            return "The trading instrument does not match this order book.";
+        }
+
+        if (IsFutures && _hedged is null) return "The exchange did not report whether this account is in one-way or hedge mode.";
+
+        try
+        {
+            input = PreparedInput();
+            return "";
+        }
+        catch (ArgumentException ex) { return ex.Message; }
+        catch (Exception) { return "Could not format order quantity or price."; }
+    }
 
     public string OrderPreview
     {
@@ -286,34 +312,45 @@ public sealed partial class OrderBookViewModel
                 (!IsQuik || p.Quik is { } q && ConnectionId == $"quik:{q.Host}:{q.Port}"))) Accounts.Add(profile);
             _selectedAccount = Accounts.FirstOrDefault(p => p.Id == oldId)
                 ?? Accounts.FirstOrDefault(p => p.Id == settings.ActiveProfiles.GetValueOrDefault(Exchange));
-            _bindTask = BindAccountAsync();
+            _bindTask = BindAccountAsync(preserveTradeStatus: oldId is not null);
         }
-        catch (Exception) { _tradeStatus = "Could not load trading account profiles."; }
+        catch (Exception) { _accountBindingError = "Could not load trading account profiles."; }
     }
 
     /// <summary>Guards late authentication results and clears order input whenever account identity changes.</summary>
-    private async Task BindAccountAsync()
+    private async Task BindAccountAsync(bool preserveTradeStatus = false)
     {
         var generation = ++_accountGeneration;
+        var revision = _managerRevision;
         var selected = _selectedAccount;
         _trading = null;
+        _accountBindingError = null;
         _hedged = null;
         _leverageText = "";
         _ownOrders = [];
-        _priceText = ""; _amountText = ""; _tradeStatus = "";
+        _priceText = "";
+        _amountText = "";
+        if (!preserveTradeStatus) _tradeStatus = "";
         _bindingAccount = selected is not null;
         Changed();
         if (selected is null || _tradingManager is null) { _bindingAccount = false; return; }
         try
         {
             var service = await _tradingManager.GetAsync(selected.Id, _stop.Token);
-            if (_disposed || generation != _accountGeneration) return;
+            if (_disposed || generation != _accountGeneration || revision != _tradingManager.Revision) return;
             // Keep display subscriptions separate from the order-book feed.
-            _trading = service;
             await Task.Run(() => service.TrackAsync(TradingInstrument, _stop.Token));
+            if (!_disposed && generation == _accountGeneration && revision == _tradingManager.Revision)
+            {
+                _trading = service;
+            }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { if (!_disposed && generation == _accountGeneration) _tradeStatus = ex is TradingServiceException safe ? safe.Message : "Could not connect the trading account."; }
+        catch (Exception ex)
+        {
+            if (!_disposed && generation == _accountGeneration)
+                _accountBindingError = ex is TradingServiceException safe ? safe.Message : "Could not connect the trading account.";
+        }
         finally
         {
             if (!_disposed && generation == _accountGeneration)
@@ -358,13 +395,6 @@ public sealed partial class OrderBookViewModel
             return;
         }
 
-        if (!CanTrade)
-        {
-            _tradeStatus = TradingInputHint;
-            Changed();
-            return;
-        }
-
         await TradeAsync(row.Side == OrderBookSide.Bid ? OrderSide.Buy : OrderSide.Sell);
     }
 
@@ -395,43 +425,67 @@ public sealed partial class OrderBookViewModel
         return null;
     }
 
-    /// <summary>Freezes a request before awaiting, preventing edits or another Buy/Sell from changing the request.</summary>
+    /// <summary>Validates and submits the same frozen order for buttons and mouse trading.</summary>
     internal async Task TradeAsync(OrderSide side)
     {
-        if (!CanTrade || _trading is null) return;
+        if (_disposed || _tradeBusy) return;
 
-        var service = _trading;
+        var validationError = ValidateOrderInput(out var input);
+        if (validationError.Length != 0)
+        {
+            _tradeStatus = validationError;
+            Changed();
+            return;
+        }
+
+        var session = _trading!;
+        var manager = _tradingManager!;
+        var profile = _selectedAccount!;
         var generation = _accountGeneration;
-        _tradeBusy = true;
+        var revision = _managerRevision;
+        var instrument = TradingInstrument;
+        var token = _stop.Token;
+        var limit = IsLimitOrder
+            ? new LimitOrderRequest(instrument, side, input.Quantity, input.Price, PostOnly, ReduceOnly, SelectedPositionSide)
+            : null;
+        var market = new MarketOrderRequest(instrument, side, input.Quantity, ReduceOnly, SelectedPositionSide);
 
-        Changed();
+        _tradeBusy = true;
+        _tradeStatus = "";
 
         try
         {
-            var input = PreparedInput();
-            var limit = IsLimitOrder
-                ? new LimitOrderRequest(TradingInstrument, side, input.Quantity, input.Price, PostOnly, ReduceOnly, SelectedPositionSide)
-                : null;
-            var market = new MarketOrderRequest(TradingInstrument, side, input.Quantity, ReduceOnly, SelectedPositionSide);
+            Changed();
 
-            // Read the window's cancellation token before scheduling the worker.
-            // Closing the window can dispose the token source before the worker starts.
-            var token = _stop.Token;
+            var result = await Task.Run(() =>
+            {
+                if (revision != manager.Revision)
+                {
+                    throw new TradingServiceException(new TradingError("AccountChanged",
+                        "Account settings changed before submission. No order was sent."));
+                }
 
-			var result = limit is not null
-                ? await Task.Run(() => service.CreateLimitOrderAsync(limit, token))
-                : await Task.Run(() => service.CreateMarketOrderAsync(market, token));
+                return limit is not null
+                    ? session.CreateLimitOrderAsync(limit, token)
+                    : session.CreateMarketOrderAsync(market, token);
+            }, token);
 
             if (!_disposed && generation == _accountGeneration)
                 _tradeStatus = $"{side}: {result.State} · {result.Reference.ExchangeOrderId} {result.StatusReason}";
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (TradingErrorText.IsOutcomeUnknown(ex))
         {
-            if (!_disposed) _tradeStatus = "Response not received; check exchange orders before trying again.";
+            if (!_disposed && generation == _accountGeneration)
+            {
+                var order = limit is null ? $"Market {Format(input.Quantity)}" : $"Limit {Format(input.Quantity)} @ {Format(input.Price)}";
+                var network = profile.Environment == TradingEnvironment.Testnet ? "Testnet" : "Mainnet";
+                _tradeStatus = $"{side} {order} · {instrument.SecurityId} · {profile.Name} ({profile.Exchange}, {network}): " +
+                    "order outcome is unknown. Check Orders and Executions for this account, or check the exchange directly, before trying again.";
+            }
         }
         catch (Exception ex)
         {
-            if (!_disposed)
+            if (!_disposed && generation == _accountGeneration)
             {
                 _tradeStatus = TradingErrorText.FromException(ex);
             }

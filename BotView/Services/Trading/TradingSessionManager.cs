@@ -67,15 +67,21 @@ public sealed class TradingSessionManager : IAsyncDisposable
             {
                 client = _factory(profile, credentials);
                 await client.FetchBalanceAsync(token).ConfigureAwait(false);
-                if (revision != Revision) throw new TradingServiceException(new("AccountChanged", "Account settings changed; select the account again."));
-                var service = new TradingAccountSession(client);
-                client = null;
+
                 lock (_sync)
                 {
+                    if (revision != _revision)
+                    {
+                        throw new TradingServiceException(new TradingError("AccountChanged",
+                            "Account settings changed; select the account again."));
+                    }
+
+                    var service = new TradingAccountSession(client);
+                    client = null;
                     _sessions[profileId] = service;
                     _sessionProfiles[profileId] = profile;
+                    return service;
                 }
-                return service;
             }
             catch (OperationCanceledException) { throw; }
             catch (TradingServiceException) { throw; }
@@ -90,20 +96,25 @@ public sealed class TradingSessionManager : IAsyncDisposable
     {
         lock (_sync)
         {
+            Interlocked.Increment(ref _revision);
             _invalidated.Add(id);
             if (_sessions.TryGetValue(id, out var service)) service.Suspend();
         }
-        Interlocked.Increment(ref _revision);
         _ = RetireAsync();
     }
 
     /// <summary>Profile changes retire affected connections; selecting an active profile leaves unchanged sessions supervised.</summary>
     private void ProfilesChanged()
     {
-        try
+        Dictionary<Guid, TradingAccountProfile>? profiles = null;
+        try { profiles = _profiles.Load().Profiles.ToDictionary(p => p.Id); }
+        catch (Exception) { }
+
+        lock (_sync)
         {
-            var profiles = _profiles.Load().Profiles.ToDictionary(p => p.Id);
-            lock (_sync)
+            Interlocked.Increment(ref _revision);
+
+            if (profiles is not null)
             {
                 foreach (var pair in _sessions)
                 {
@@ -115,8 +126,6 @@ public sealed class TradingSessionManager : IAsyncDisposable
                 }
             }
         }
-        catch (Exception) { }
-        Interlocked.Increment(ref _revision);
         _ = RetireAsync();
     }
 

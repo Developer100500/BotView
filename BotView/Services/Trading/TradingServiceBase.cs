@@ -248,7 +248,8 @@ public abstract class TradingServiceBase : ITradingService
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            throw new TradingServiceException(new("ExchangeError", TradingErrorText.FromException(ex)));
+            var code = TradingErrorText.IsOutcomeUnknown(ex) ? "OutcomeUnknown" : "ExchangeError";
+            throw new TradingServiceException(new TradingError(code, TradingErrorText.FromException(ex)));
         }
     }
 

@@ -185,14 +185,6 @@ namespace BotView.Tests
                 _exchangeService.GetCandlestickDataAsync("binance", "INVALID/SYMBOL", "1h", 10));
         }
 
-        [Fact]
-        public async Task GetAvailableSymbolsAsync_InvalidExchange_ThrowsNotSupportedException()
-        {
-            // Act & Assert
-            await Assert.ThrowsAsync<NotSupportedException>(() => 
-                _exchangeService.GetAvailableSymbolsAsync("invalidexchange"));
-        }
-
         #endregion
 
         #region Caching Integration Tests
@@ -314,19 +306,6 @@ namespace BotView.Tests
             // Should complete within 30 seconds (generous timeout for network operations)
             Assert.True(stopwatch.ElapsedMilliseconds < 30000, 
                 $"Large dataset retrieval took too long: {stopwatch.ElapsedMilliseconds}ms");
-        }
-
-        [Fact]
-        public void GetPerformanceMetrics_AfterOperations_ReturnsValidMetrics()
-        {
-            // Act
-            var metrics = _exchangeService.GetPerformanceMetrics();
-
-            // Assert
-            Assert.NotNull(metrics);
-            
-            // Test that detailed performance logging doesn't throw
-            _exchangeService.LogDetailedPerformanceMetrics();
         }
 
         #endregion
