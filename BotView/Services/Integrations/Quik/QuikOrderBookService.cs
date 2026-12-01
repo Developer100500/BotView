@@ -2,10 +2,19 @@ using BotView.Configuration;
 
 namespace BotView.Services.Integrations.Quik;
 
+/// <summary>Provides broker health and depth updates for one subscription worker.</summary>
+internal interface IQuikOrderBookSource : IAsyncDisposable
+{
+    event Action<OrderBookSnapshot>? BookChanged;
+    Task<bool> ConnectedAsync(CancellationToken ct);
+    Task<OrderBookSnapshot> BookAsync(InstrumentKey key, CancellationToken ct);
+    Task ReleaseBookAsync(InstrumentKey key);
+}
+
 /// <summary>Reads full MOEX listings using a shared terminal connection.</summary>
 public sealed class QuikOrderBookService : IOrderBookService
 {
-    private readonly Func<IQuikReadClient> _factory;
+    private readonly Func<IQuikOrderBookSource> _factory;
     private readonly TimeSpan _pollInterval;
     private readonly string? _expectedConnection;
 
@@ -14,13 +23,13 @@ public sealed class QuikOrderBookService : IOrderBookService
     {
         options ??= QuikConnectionOptions.Load();
         options.Validate();
-        _factory = () => new QuikReadClient(options);
+        _factory = () => new QuikTradingService(options);
         _pollInterval = TimeSpan.FromSeconds(2);
         _expectedConnection = $"quik:{options.Host}:{options.Port}";
     }
 
     /// <summary>Injects a read-only fake without requiring a running terminal.</summary>
-    internal QuikOrderBookService(Func<IQuikReadClient> factory, TimeSpan? pollInterval = null)
+    internal QuikOrderBookService(Func<IQuikOrderBookSource> factory, TimeSpan? pollInterval = null)
     {
         _factory = factory;
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(2);
@@ -46,7 +55,7 @@ public sealed class QuikOrderBookService : IOrderBookService
 
     private sealed class Subscription : IOrderBookSubscription
     {
-        private readonly IQuikReadClient _client;
+        private readonly IQuikOrderBookSource _client;
         private readonly InstrumentKey _key;
         private readonly CancellationTokenSource _stop;
         private readonly Task _worker;
@@ -59,7 +68,7 @@ public sealed class QuikOrderBookService : IOrderBookService
         public OrderBookUpdate Current { get { lock (_sync) return _current; } }
 
         /// <summary>Owns callback registration and a bounded heartbeat, independent of the UI timer.</summary>
-        internal Subscription(IQuikReadClient client, InstrumentKey key, TimeSpan pollInterval, CancellationToken ct)
+        internal Subscription(IQuikOrderBookSource client, InstrumentKey key, TimeSpan pollInterval, CancellationToken ct)
         {
             _client = client;
             _key = key;

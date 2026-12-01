@@ -12,16 +12,16 @@ public sealed class QuikTradingTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Supplies only detached account data; every native command is captured in memory.</summary>
-    private static QuikTradingService Service(bool futures, Mock<IQuikTransactionClient> transactions, out Mock<IQuikReadClient> reader)
+    private static QuikTradingService Service(bool futures, Mock<IQuikTransactionClient> transactions, out Mock<IQuikAccountReader> reader)
     {
         var profile = new TradingAccountProfile(Guid.NewGuid(), "Test", "quik", TradingEnvironment.Production,
             futures ? TradingMarket.MoexFutures : TradingMarket.MoexShares, new QuikAccountOptions("localhost", 34130, "firm", "client", "account", 0));
-        reader = new Mock<IQuikReadClient>();
+        reader = new Mock<IQuikAccountReader>();
         reader.Setup(r => r.ConnectedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         reader.Setup(r => r.InstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((InstrumentKey key, CancellationToken _) => new Instrument(key, key.SecurityId, "Test", PriceStep: .05m));
         reader.Setup(r => r.BalanceAsync(profile, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new AccountSnapshot(QuikReadClient.Context(profile), [], [], [], DateTimeOffset.UtcNow));
+            .ReturnsAsync(new AccountSnapshot(QuikTradingService.Context(profile), [], [], [], DateTimeOffset.UtcNow));
         reader.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         transactions.Setup(t => t.DisposeAsync()).Returns(ValueTask.CompletedTask);
         return new QuikTradingService(profile, reader.Object, transactions.Object);

@@ -28,7 +28,7 @@ public sealed class AccountConnectionVerifier : IAccountConnectionVerifier
                 return new(true, new(null, null), "QUIK: чтение счёта доступно. Торговое исполнение не реализовано; права брокера не проверены.");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception) { return Failure("QUIK: не удалось прочитать выбранный счёт. Проверьте подключение и маршрут."); }
+            catch (Exception) { return Failure("QUIK: не удалось прочитать выбранный счёт. Проверьте подключение и реквизиты торгового счёта."); }
         }
         ArgumentNullException.ThrowIfNull(credentials);
         using var copy = credentials.Copy();

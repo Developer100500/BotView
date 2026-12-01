@@ -35,17 +35,31 @@ public sealed class QuikReadOnlyTests
         Assert.Equal(2, Assert.Single(positions).Quantity);
     }
 
+    /// <summary>A terminal session without a routed profile rejects account reads and order submission before connecting.</summary>
+    [Fact]
+    public async Task TerminalSessionRequiresAProfileForAccountOperations()
+    {
+        await using var service = new QuikTradingService(new QuikConnectionOptions { Host = "localhost", Port = 34130 });
+
+        Assert.False(service.CanExecuteTrades);
+        Assert.Throws<InvalidOperationException>(() => service.Account);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.FetchBalanceAsync(Ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.FetchOpenOrdersAsync(Share, Ct));
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            service.CreateMarketOrderAsync(new MarketOrderRequest(Share, OrderSide.Buy, 1), Ct));
+    }
+
     /// <summary>Normal and conditional orders retain distinct identities even with the same native order number.</summary>
     [Fact]
     public void NativeMappingKeepsCategoriesAndAccountDiscriminators()
     {
-        var normal = QuikReadClient.MapOrder(new()
+        var normal = QuikTradingService.MapOrder(new()
         {
             OrderNum = 10, Quantity = 5, Balance = 2, Price = 100,
             Operation = QuikSharp.DataStructures.Operation.Buy,
             Flags = QuikSharp.DataStructures.Transaction.OrderTradeFlags.IsLimit | QuikSharp.DataStructures.Transaction.OrderTradeFlags.Active
         }, Future);
-        var stop = QuikReadClient.MapStop(new()
+        var stop = QuikTradingService.MapStop(new()
         {
             OrderNum = 10, Quantity = 5, FilledQuantity = 0, Price = 101,
             ConditionPrice = 100, State = NativeState.Active
@@ -53,10 +67,10 @@ public sealed class QuikReadOnlyTests
         Assert.Equal(3, normal.FilledQuantity);
         Assert.NotEqual(normal.Reference, stop.Reference);
         Assert.Equal(OrderCategory.Conditional, stop.Reference.Category);
-        Assert.True(QuikReadClient.Matches(Profile.Quik!, "firm", "account", "client"));
-        Assert.False(QuikReadClient.Matches(Profile.Quik!, "other", "account", "client"));
-        Assert.False(QuikReadClient.Matches(Profile.Quik!, "firm", "other", "client"));
-        Assert.NotEqual(QuikReadClient.Key("SPBFUT", "SAME"), QuikReadClient.Key("TQBR", "SAME"));
+        Assert.True(QuikTradingService.Matches(Profile.Quik!, "firm", "account", "client"));
+        Assert.False(QuikTradingService.Matches(Profile.Quik!, "other", "account", "client"));
+        Assert.False(QuikTradingService.Matches(Profile.Quik!, "firm", "other", "client"));
+        Assert.NotEqual(QuikTradingService.Key("SPBFUT", "SAME"), QuikTradingService.Key("TQBR", "SAME"));
     }
 
     /// <summary>A delayed snapshot cannot reopen a canceled order or import a callback from another account.</summary>
@@ -211,9 +225,9 @@ public sealed class QuikReadOnlyTests
             TradingEnvironment.Production, TradingMarket.MoexFutures, Ct));
     }
 
-    /// <summary>QUIK profiles save without key storage and invalid endpoint edits invalidate old route selections.</summary>
+    /// <summary>QUIK profiles save without key storage and invalid endpoint edits invalidate previously selected account details.</summary>
     [Fact]
-    public void ProfileEditorDoesNotSaveStaleRoutesOrRequireApiKeys()
+    public void ProfileEditorDoesNotSaveStaleAccountDetailsOrRequireApiKeys()
     {
         var directory = Path.Combine(AppContext.BaseDirectory, "quik-editor-" + Guid.NewGuid().ToString("N"));
         try
@@ -224,13 +238,13 @@ public sealed class QuikReadOnlyTests
             using var editor = new TradingAccountsViewModel(store, credentials.Object, verifier.Object);
             editor.Exchange = "quik";
             editor.Name = "Native read account";
-            editor.QuikRoute = new("firm", "client", "account", 0, "TQBR");
+            editor.SelectedQuikAccountDetails = new("firm", "client", "account", 0, "TQBR");
             Assert.True(editor.CanSave);
             editor.QuikPortText = "invalid";
             Assert.False(editor.CanSave);
-            Assert.Null(editor.QuikRoute);
+            Assert.Null(editor.SelectedQuikAccountDetails);
             editor.QuikPortText = "34130";
-            editor.QuikRoute = new("firm", "client", "account", 0, "TQBR");
+            editor.SelectedQuikAccountDetails = new("firm", "client", "account", 0, "TQBR");
             editor.Save(null);
             var profile = Assert.Single(store.Load().Profiles);
             Assert.Equal("quik", profile.Exchange);
@@ -265,7 +279,7 @@ public sealed class QuikReadOnlyTests
         }
     }
 
-    private sealed class FakeReadClient : IQuikReadClient
+    private sealed class FakeReadClient : IQuikAccountReader, IQuikOrderBookSource
     {
         public event Action<OrderBookSnapshot>? BookChanged;
         public event Action<TradingStream>? AccountChanged;
@@ -303,10 +317,6 @@ public sealed class QuikReadOnlyTests
         /// <summary>Releases only this fake reader's subscription.</summary>
         public Task ReleaseBookAsync(InstrumentKey key) => Task.CompletedTask;
 
-        /// <summary>Provides one explicit terminal routing choice.</summary>
-        public Task<IReadOnlyList<QuikRoutingChoice>> RoutesAsync(CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<QuikRoutingChoice>>([new("firm", "client", "account", 0, "SPBFUT")]);
-
         /// <summary>Returns the current simulated terminal order table.</summary>
         public Task<IReadOnlyList<OrderSnapshot>> OrdersAsync(TradingAccountProfile profile, InstrumentKey key, CancellationToken ct) => Task.FromResult(Orders);
 
@@ -318,7 +328,7 @@ public sealed class QuikReadOnlyTests
         public Task<AccountSnapshot> BalanceAsync(TradingAccountProfile profile, CancellationToken ct)
         {
             Reads++;
-            return Task.FromResult(new AccountSnapshot(QuikReadClient.Context(profile), [], [], [], DateTimeOffset.UtcNow));
+            return Task.FromResult(new AccountSnapshot(QuikTradingService.Context(profile), [], [], [], DateTimeOffset.UtcNow));
         }
 
         /// <summary>Returns a native position only when explicitly requested by the account reader.</summary>

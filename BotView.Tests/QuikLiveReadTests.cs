@@ -26,7 +26,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
         await using var catalog = new QuikInstrumentProvider();
         var instruments = await catalog.GetInstrumentsAsync(Ct);
         output.WriteLine($"Catalog: {instruments.Count} listings; TQBR={instruments.Count(i => i.Key.Board == "TQBR")}; SPBFUT={instruments.Count(i => i.Key.Board == "SPBFUT")}.");
-        await using var reader = new QuikReadClient(options);
+        await using var reader = new QuikTradingService(options);
         Assert.True(await reader.ConnectedAsync(Ct));
 
         foreach (var board in new[] { "TQBR", "SPBFUT" })
@@ -74,7 +74,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>Discovers routing in memory and reads available account tables without saving profiles or logging identifiers.</summary>
+    /// <summary>Discovers account details in memory and reads available account tables without saving profiles or logging identifiers.</summary>
     [Fact]
     [Trait("Category", "QuikLive")]
     public async Task LiveAccountTablesReadOnly()
@@ -83,17 +83,17 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
         var options = QuikConnectionOptions.Load();
         await using var catalog = new QuikInstrumentProvider();
         var instruments = await catalog.GetInstrumentsAsync(Ct);
-        await using var reader = new QuikReadClient(options);
-        var routes = await StepAsync("routing discovery", () => reader.RoutesAsync(Ct));
-        output.WriteLine($"Available routing tuples: {routes.Count}. Account identifiers and financial values are omitted.");
-        Assert.NotEmpty(routes);
+        await using var reader = new QuikTradingService(options);
+        var accountDetails = await StepAsync("account details discovery", () => reader.DiscoverAccountDetailsAsync(Ct));
+        output.WriteLine($"Available account detail entries: {accountDetails.Count}. Account identifiers and financial values are omitted.");
+        Assert.NotEmpty(accountDetails);
 
         foreach (var board in new[] { "TQBR", "SPBFUT" })
         {
-            var route = routes.FirstOrDefault(r => r.Classes.Contains(board, StringComparison.Ordinal));
-            if (route is null)
+            var details = accountDetails.FirstOrDefault(r => r.Classes.Contains(board, StringComparison.Ordinal));
+            if (details is null)
             {
-                output.WriteLine($"{board}: the terminal exposes no account route; account reads for this market were not verified.");
+                output.WriteLine($"{board}: the terminal returned no account details; account reads for this market were not verified.");
                 continue;
             }
 
@@ -101,7 +101,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
                 .OrderByDescending(i => i.Key.SecurityId == "SBER" || i.Key.SecurityId.StartsWith("Si", StringComparison.OrdinalIgnoreCase)).First();
             var profile = new TradingAccountProfile(Guid.NewGuid(), "Read-only live verification", "quik",
                 TradingEnvironment.Production, board == "SPBFUT" ? TradingMarket.MoexFutures : TradingMarket.MoexShares,
-                new(options.Host, options.Port, route.Firm, route.Client, route.Account, route.LimitKind));
+                new(options.Host, options.Port, details.Firm, details.Client, details.Account, details.LimitKind));
             await using var service = new QuikTradingService(profile);
             Assert.False(service.CanExecuteTrades);
             await StepAsync($"{board} instrument", () => service.FetchInstrumentAsync(instrument.Key, Ct));
@@ -127,7 +127,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
     }
 
     /// <summary>Prefers liquid instruments but accepts empty depth when the market is closed.</summary>
-    private async Task<Instrument> FindDepthAsync(IQuikReadClient reader, IReadOnlyList<Instrument> instruments, string board)
+    private async Task<Instrument> FindDepthAsync(QuikTradingService reader, IReadOnlyList<Instrument> instruments, string board)
     {
         var candidates = instruments.Where(i => i.Key.Board == board && i.PriceStep is > 0 && i.LotSize > 0)
             .OrderByDescending(i => i.Key.SecurityId == "SBER" || i.Key.SecurityId.StartsWith("Si", StringComparison.OrdinalIgnoreCase))

@@ -6,56 +6,81 @@ using QuikSharp.DataStructures.Transaction;
 
 namespace BotView.Services.Integrations.Quik;
 
-/// <summary>Adapts QUIK account reads and explicitly enabled transaction execution.</summary>
-public sealed class QuikTradingService : ITradingService
+/// <summary>Provides QUIK terminal reads and explicitly enabled account transactions.</summary>
+public sealed partial class QuikTradingService : ITradingService, IQuikOrderBookSource
 {
-    private readonly TradingAccountProfile _profile;
-    private readonly IQuikReadClient _client;
+    private readonly TradingAccountProfile? _profile;
+    private readonly TradingAccountContext? _account;
+    private readonly IQuikAccountReader? _accountReader;
     private readonly IQuikTransactionClient? _transactions;
     private int _disposed;
-    private readonly Dictionary<InstrumentKey, Instrument> _instruments = [];
     private readonly Dictionary<TradingStream, Channel<bool>> _signals = Enum.GetValues<TradingStream>().ToDictionary(s => s,
         _ => Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest }));
-    public TradingAccountContext Account { get; }
+    public TradingAccountContext Account => _account ?? throw new InvalidOperationException("A QUIK account profile is required.");
     public bool CanExecuteTrades => _transactions is not null;
 
-    /// <summary>Creates lazy leases; execution is disabled by default and is never enabled by the application factory.</summary>
+    /// <summary>Connects to a terminal for market data and route discovery before an account is selected.</summary>
+    public QuikTradingService(QuikConnectionOptions options)
+    {
+        _lease = QuikConnectionPool.Acquire(options);
+        _timeout = TimeSpan.FromSeconds(options.RequestTimeoutSeconds);
+    }
+
+    /// <summary>Binds a profile to a terminal; execution still requires an explicit opt-in.</summary>
     public QuikTradingService(TradingAccountProfile profile, bool enableTrading = false)
-        : this(profile, CreateClient(profile), enableTrading
-            ? new QuikTransactionClient(new QuikConnectionOptions { Host = profile.Quik!.Host, Port = profile.Quik.Port })
-            : null) { }
+        : this(profile, ProfileConnection(profile), enableTrading) { }
 
-    /// <summary>Validates routing before acquiring a terminal lease.</summary>
-    private static IQuikReadClient CreateClient(TradingAccountProfile profile)
+    /// <summary>Uses the same validated endpoint for account reads and transactions.</summary>
+    private QuikTradingService(TradingAccountProfile profile, QuikConnectionOptions options, bool enableTrading)
+        : this(options)
     {
-        if (profile.Exchange != "quik" || profile.Quik is null || profile.Market is not (TradingMarket.MoexShares or TradingMarket.MoexFutures))
-            throw new ArgumentException("A QUIK shares/futures profile is required.");
-        return new QuikReadClient(new QuikConnectionOptions
-        {
-            Host = profile.Quik.Host,
-            Port = profile.Quik.Port
-        });
-    }
-
-    /// <summary>Injects account reads and an optional execution boundary for deterministic offline tests.</summary>
-    internal QuikTradingService(TradingAccountProfile profile, IQuikReadClient client, IQuikTransactionClient? transactions = null)
-    {
-        if (profile.Exchange != "quik" || profile.Quik is null || profile.Market is not (TradingMarket.MoexShares or TradingMarket.MoexFutures))
-            throw new ArgumentException("A QUIK shares/futures profile is required.");
         _profile = profile;
-        _client = client;
-        _transactions = transactions;
-        Account = QuikReadClient.Context(profile);
-        _client.AccountChanged += OnAccountChanged;
+        _account = Context(profile);
+
+        if (enableTrading)
+            _transactions = new QuikTransactionClient(options);
     }
 
-    /// <summary>Loads instrument metadata once for the session's calculation and display needs.</summary>
+    /// <summary>Injects account reads and an optional transaction transport for offline tests.</summary>
+    internal QuikTradingService(TradingAccountProfile profile, IQuikAccountReader accountReader,
+        IQuikTransactionClient? transactions = null)
+    {
+        ValidateProfile(profile);
+        _profile = profile;
+        _account = Context(profile);
+        _accountReader = accountReader;
+        _transactions = transactions;
+        _accountReader.AccountChanged += OnAccountChanged;
+    }
+
+    /// <summary>Validates the account route before acquiring a lease for the configured endpoint.</summary>
+    private static QuikConnectionOptions ProfileConnection(TradingAccountProfile profile)
+    {
+        ValidateProfile(profile);
+        return new QuikConnectionOptions { Host = profile.Quik!.Host, Port = profile.Quik.Port };
+    }
+
+    /// <summary>Restricts account sessions to QUIK shares and futures profiles.</summary>
+    private static void ValidateProfile(TradingAccountProfile profile)
+    {
+        if (profile.Exchange != "quik" || profile.Quik is null ||
+            profile.Market is not (TradingMarket.MoexShares or TradingMarket.MoexFutures))
+        {
+            throw new ArgumentException("A QUIK shares/futures profile is required.", nameof(profile));
+        }
+    }
+
+    /// <summary>Requires a selected account before reading its tables or routing an order.</summary>
+    private TradingAccountProfile RequireProfile() =>
+        _profile ?? throw new InvalidOperationException("A QUIK account profile is required.");
+
+    /// <summary>Loads listing metadata for the terminal or the bound account market.</summary>
     public async Task<Instrument> FetchInstrumentAsync(InstrumentKey instrument, CancellationToken ct = default)
     {
-        ValidateInstrument(instrument);
-        var value = await _client.InstrumentAsync(instrument, ct).ConfigureAwait(false);
-        lock (_instruments) _instruments[instrument] = value;
-        return value;
+        if (_profile is not null)
+            ValidateInstrument(instrument);
+
+        return await ReadInstrumentAsync(instrument, ct).ConfigureAwait(false);
     }
 
     /// <summary>Formats native quantities as whole lots or contracts, without sending a request.</summary>
@@ -64,49 +89,29 @@ public sealed class QuikTradingService : ITradingService
     /// <summary>Formats a preview price using known instrument metadata only.</summary>
     public decimal PriceToPrecision(InstrumentKey instrument, decimal price)
     {
-        lock (_instruments)
-        {
-            var step = _instruments[instrument].PriceStep!.Value;
-            return decimal.Floor(price / step) * step;
-        }
+        var step = _instruments[instrument].PriceStep!.Value;
+        return decimal.Floor(price / step) * step;
     }
 
     /// <summary>Returns all open regular and conditional orders belonging to the bound account.</summary>
     public async Task<IReadOnlyList<OrderSnapshot>> FetchOpenOrdersAsync(InstrumentKey instrument, CancellationToken ct = default)
     {
         ValidateInstrument(instrument);
-        return (await _client.OrdersAsync(_profile, instrument, ct).ConfigureAwait(false)).Where(o => !TradingAccountSession.Terminal(o.State)).ToArray();
+        return (await ReadOrdersAsync(instrument, ct).ConfigureAwait(false)).Where(o => !TradingAccountSession.Terminal(o.State)).ToArray();
     }
 
     /// <summary>Looks up an order using both its category and exchange identifier.</summary>
     public async Task<OrderSnapshot> FetchOrderAsync(OrderReference order, CancellationToken ct = default)
     {
         ValidateInstrument(order.Instrument);
-        return (await _client.OrdersAsync(_profile, order.Instrument, ct).ConfigureAwait(false)).Single(o => o.Reference == order);
-    }
-
-    /// <summary>Reads account executions without creating any local trades.</summary>
-    public Task<IReadOnlyList<ExecutionSnapshot>> FetchMyTradesAsync(InstrumentKey instrument, CancellationToken ct = default)
-    {
-        ValidateInstrument(instrument);
-        return _client.TradesAsync(_profile, instrument, ct);
-    }
-
-    /// <summary>Reads balances and collateral from the selected terminal routing tuple.</summary>
-    public Task<AccountSnapshot> FetchBalanceAsync(CancellationToken ct = default) => _client.BalanceAsync(_profile, ct);
-
-    /// <summary>Reads native holdings without calculating a synthetic BotView position.</summary>
-    public Task<IReadOnlyList<PositionSnapshot>> FetchPositionsAsync(InstrumentKey instrument, CancellationToken ct = default)
-    {
-        ValidateInstrument(instrument);
-        return _client.PositionsAsync(_profile, instrument, ct);
+        return (await ReadOrdersAsync(order.Instrument, ct).ConfigureAwait(false)).Single(o => o.Reference == order);
     }
 
     /// <summary>Rejects listing/account market mismatches before exposing terminal data.</summary>
     private void ValidateInstrument(InstrumentKey instrument)
     {
-        var board = _profile.Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR";
-        if (instrument.Venue != "MOEX" || instrument.Board != board || QuikReadClient.Key(board, instrument.SecurityId) != instrument)
+        var board = RequireProfile().Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR";
+        if (instrument.Venue != "MOEX" || instrument.Board != board || Key(board, instrument.SecurityId) != instrument)
             throw new ArgumentException("The listing does not belong to this account market.");
     }
 
@@ -127,12 +132,13 @@ public sealed class QuikTradingService : ITradingService
     /// <summary>Uses callbacks for fast refreshes and a heartbeat to detect broker disconnects.</summary>
     private async Task WaitForUpdateAsync(TradingStream stream, CancellationToken ct)
     {
+        RequireProfile();
         using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(ct);
         heartbeat.CancelAfter(TimeSpan.FromSeconds(2));
         try { await _signals[stream].Reader.ReadAsync(heartbeat.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         ct.ThrowIfCancellationRequested();
-        if (!await _client.ConnectedAsync(ct).ConfigureAwait(false)) throw new InvalidOperationException("QUIK не подключён к брокеру.");
+        if (!await ConnectedAsync(ct).ConfigureAwait(false)) throw new InvalidOperationException("QUIK не подключён к брокеру.");
     }
 
     /// <summary>Sends one limit transaction in native lots/contracts and waits for its exchange acknowledgement.</summary>
@@ -156,7 +162,7 @@ public sealed class QuikTradingService : ITradingService
     {
         var transactions = RequireTrading(ct);
         ValidateOrder(request.Instrument, request.Side, request.Quantity, false, request.ReduceOnly, request.PositionSide, request.Hedged);
-        var price = _profile.Market == TradingMarket.MoexFutures
+        var price = Account.Market == TradingMarket.MoexFutures
             ? await transactions.MarketPriceAsync(request.Instrument, request.Side, ct).ConfigureAwait(false)
             : 0m;
 
@@ -217,7 +223,7 @@ public sealed class QuikTradingService : ITradingService
     /// <summary>Keeps the selected firm, client, account and listing explicit in every native command.</summary>
     private Transaction CreateTransaction(InstrumentKey instrument)
     {
-        var route = _profile.Quik!;
+        var route = RequireProfile().Quik!;
         if (string.IsNullOrWhiteSpace(route.FirmId) || string.IsNullOrWhiteSpace(route.TradeAccount))
             throw new ArgumentException("A firm and trading account are required.");
 
@@ -231,10 +237,10 @@ public sealed class QuikTradingService : ITradingService
     /// <summary>Confirms broker connectivity and the bound account's routing before dispatch.</summary>
     private async Task EnsureAccountAsync(CancellationToken ct)
     {
-        if (!await _client.ConnectedAsync(ct).ConfigureAwait(false))
+        if (!await ConnectedAsync(ct).ConfigureAwait(false))
             throw new InvalidOperationException("QUIK is not connected to the broker.");
 
-        await _client.BalanceAsync(_profile, ct).ConfigureAwait(false);
+        await FetchBalanceAsync(ct).ConfigureAwait(false);
         RequireTrading(ct);
     }
 
@@ -275,7 +281,7 @@ public sealed class QuikTradingService : ITradingService
     {
         ValidateInstrument(instrument);
         await WaitForUpdateAsync(TradingStream.Orders, ct).ConfigureAwait(false);
-        return await _client.OrdersAsync(_profile, instrument, ct).ConfigureAwait(false);
+        return await ReadOrdersAsync(instrument, ct).ConfigureAwait(false);
     }
 
     /// <summary>Polling is used instead of a synthetic private execution stream.</summary>
@@ -292,15 +298,26 @@ public sealed class QuikTradingService : ITradingService
         return await FetchBalanceAsync(ct).ConfigureAwait(false);
     }
 
-    /// <summary>Releases this account reader without stopping other terminal consumers.</summary>
+    /// <summary>Releases owned subscriptions and transports while other terminal consumers keep their leases.</summary>
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _client.AccountChanged -= OnAccountChanged;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        if (_accountReader is not null)
+            _accountReader.AccountChanged -= OnAccountChanged;
+
         try
         {
-            if (_transactions is not null) await _transactions.DisposeAsync().ConfigureAwait(false);
+            if (_transactions is not null)
+                await _transactions.DisposeAsync().ConfigureAwait(false);
         }
-        finally { await _client.DisposeAsync().ConfigureAwait(false); }
+        finally
+        {
+            if (_accountReader is not null)
+                await _accountReader.DisposeAsync().ConfigureAwait(false);
+            else
+                await DisposeTerminalAsync().ConfigureAwait(false);
+        }
     }
 }

@@ -76,8 +76,8 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
     private string _quikHost = "127.0.0.1";
     private int _quikPort = 34130;
     private string _quikPortText = "34130";
-    private QuikRoutingChoice? _quikRoute;
-    private CancellationTokenSource? _routeRequest;
+    private QuikAccountDetails? _selectedQuikAccountDetails;
+    private CancellationTokenSource? _accountDetailsRequest;
 
     public TradingAccountsViewModel(
         ITradingAccountStore store,
@@ -92,7 +92,7 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
         ActivateCommand = new RelayCommand(_ => ActivateSelected(), _ => CanModifySelected);
         VerifyCommand = new RelayCommand(_ => VerifySelectedAsync(),
                 _ => !_disposed && _request is null && (_selected?.HasCredentials == true || _selected?.Profile.Exchange == "quik"));
-        LoadQuikRoutesCommand = new RelayCommand(_ => LoadQuikRoutesAsync(), _ => IsQuik && !IsBusy);
+        LoadQuikAccountDetailsCommand = new RelayCommand(_ => LoadQuikAccountDetailsAsync(), _ => IsQuik && !IsBusy);
         CancelCommand = new RelayCommand(_ => CancelVerification(), _ => IsBusy);
         try
         {
@@ -132,17 +132,17 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
             _exchange = value?.Profile.Exchange ?? "binance";
             _environment = value?.Profile.Environment ?? TradingEnvironment.Testnet;
             _market = value?.Profile.Market ?? TradingMarket.CryptoSpot;
-            QuikRoutes.Clear();
+            AvailableQuikAccountDetails.Clear();
             if (value?.Profile.Quik is { } route)
             {
                 _quikHost = route.Host;
                 _quikPort = route.Port;
                 _quikPortText = route.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                _quikRoute = new(route.FirmId, route.ClientCode, route.TradeAccount, route.LimitKind,
+                _selectedQuikAccountDetails = new(route.FirmId, route.ClientCode, route.TradeAccount, route.LimitKind,
                     _market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR");
-                QuikRoutes.Add(_quikRoute);
+                AvailableQuikAccountDetails.Add(_selectedQuikAccountDetails);
             }
-            else _quikRoute = null;
+            else _selectedQuikAccountDetails = null;
             ResetEditor();
             _message = value is null ? "New account profile." : value.Result?.Message ?? "Profile selected. Verify the connection manually.";
             Notify();
@@ -205,9 +205,9 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
     public bool IsNewProfile => _selected is null;
     public bool IsQuik => Exchange == "quik";
     public bool UsesApiKeys => !IsQuik;
-    public ObservableCollection<QuikRoutingChoice> QuikRoutes { get; } = [];
-    public RelayCommand LoadQuikRoutesCommand { get; }
-    public string QuikHost { get => _quikHost; set { if (_quikHost == value) return; _routeRequest?.Cancel(); _quikHost = value; _quikRoute = null; QuikRoutes.Clear(); Notify(); } }
+    public ObservableCollection<QuikAccountDetails> AvailableQuikAccountDetails { get; } = [];
+    public RelayCommand LoadQuikAccountDetailsCommand { get; }
+    public string QuikHost { get => _quikHost; set { if (_quikHost == value) return; _accountDetailsRequest?.Cancel(); _quikHost = value; _selectedQuikAccountDetails = null; AvailableQuikAccountDetails.Clear(); Notify(); } }
     public int QuikPort => _quikPort;
     public string QuikPortText
     {
@@ -215,19 +215,19 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
         set
         {
             if (_quikPortText == value) return;
-            _routeRequest?.Cancel();
+            _accountDetailsRequest?.Cancel();
             _quikPortText = value;
             _quikPort = int.TryParse(value, out var port) ? port : 0;
-            _quikRoute = null;
-            QuikRoutes.Clear();
+            _selectedQuikAccountDetails = null;
+            AvailableQuikAccountDetails.Clear();
             Notify();
         }
     }
-    public QuikRoutingChoice? QuikRoute { get => _quikRoute; set { _quikRoute = value; Notify(); } }
-    public bool IsBusy => _request is not null || _routeRequest is not null;
+    public QuikAccountDetails? SelectedQuikAccountDetails { get => _selectedQuikAccountDetails; set { _selectedQuikAccountDetails = value; Notify(); } }
+    public bool IsBusy => _request is not null || _accountDetailsRequest is not null;
     public bool CanSave => !_disposed && _storageAvailable && !IsBusy && !string.IsNullOrWhiteSpace(Name)
-        && (IsQuik ? !string.IsNullOrWhiteSpace(QuikHost) && QuikPort is >= 1 and <= 65534 && QuikRoute is not null &&
-            QuikRoute.Classes.Contains(Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR", StringComparison.Ordinal)
+        && (IsQuik ? !string.IsNullOrWhiteSpace(QuikHost) && QuikPort is >= 1 and <= 65534 && SelectedQuikAccountDetails is not null &&
+            SelectedQuikAccountDetails.Classes.Contains(Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR", StringComparison.Ordinal)
             : IsNewProfile ? _hasCompleteCredentials : !_hasCredentialInput || _hasCompleteCredentials);
     private bool CanModifySelected => !_disposed && _storageAvailable && !IsBusy && _selected is not null;
     public bool CanReplaceCredentials => !IsQuik && !_disposed && !IsBusy && _selected is not null;
@@ -247,28 +247,30 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? EditorResetRequested;
 
-    /// <summary>Loads concrete terminal routing choices and never selects an ambiguous result automatically.</summary>
-    private async Task LoadQuikRoutesAsync()
+    /// <summary>Loads account details from the terminal for the user to select.</summary>
+    private async Task LoadQuikAccountDetailsAsync()
     {
         using var request = new CancellationTokenSource();
         var host = QuikHost.Trim();
         var port = QuikPort;
-        _routeRequest = request;
+        _accountDetailsRequest = request;
         Notify();
         try
         {
-            await using var client = new QuikReadClient(new QuikConnectionOptions { Host = host, Port = port });
+            await using var client = new QuikTradingService(new QuikConnectionOptions { Host = host, Port = port });
             if (!await client.ConnectedAsync(request.Token)) throw new InvalidOperationException("QUIK не подключён к брокеру.");
-            var routes = await client.RoutesAsync(request.Token);
+            var accountDetails = await client.DiscoverAccountDetailsAsync(request.Token);
             if (_disposed || request.IsCancellationRequested || !IsQuik || host != QuikHost.Trim() || port != QuikPort) return;
-            QuikRoutes.Clear();
-            _quikRoute = null;
-            foreach (var route in routes) QuikRoutes.Add(route);
-            _message = routes.Count == 0 ? "QUIK не вернул доступные маршруты счёта и лимитов." : "Выберите фирму, счёт, клиентский код и вид лимитов.";
+            AvailableQuikAccountDetails.Clear();
+            _selectedQuikAccountDetails = null;
+            foreach (var details in accountDetails)
+                AvailableQuikAccountDetails.Add(details);
+
+            _message = accountDetails.Count == 0 ? "QUIK не вернул реквизиты торговых счетов." : "Выберите фирму, счёт, клиентский код и вид лимитов.";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex) { if (!_disposed) _message = $"QUIK: {ex.Message}"; }
-        finally { _routeRequest = null; if (!_disposed) Notify(); }
+        finally { _accountDetailsRequest = null; if (!_disposed) Notify(); }
     }
 
     public void SetCredentialInputState(bool hasAny, bool complete)
@@ -305,8 +307,8 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
     {
         if (!CanSave || !IsQuik && (IsNewProfile && replacement is null || _hasCredentialInput && replacement is null)) return;
 
-        var quik = IsQuik ? new QuikAccountOptions(QuikHost.Trim(), QuikPort, QuikRoute!.Firm, QuikRoute.Client,
-            QuikRoute.Account, QuikRoute.LimitKind) : null;
+        var quik = IsQuik ? new QuikAccountOptions(QuikHost.Trim(), QuikPort, SelectedQuikAccountDetails!.Firm, SelectedQuikAccountDetails.Client,
+            SelectedQuikAccountDetails.Account, SelectedQuikAccountDetails.LimitKind) : null;
 
         var connectionChanged = _selected is { } existing
             && (existing.Profile.Market != Market || existing.Profile.Environment != Environment || existing.Profile.Quik != quik);
@@ -474,7 +476,7 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
 
     public void CancelVerification()
     {
-        _routeRequest?.Cancel();
+        _accountDetailsRequest?.Cancel();
         ++_requestVersion;
         var request = _request;
         _request = null;
@@ -497,14 +499,14 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
         DeleteCommand.RaiseCanExecuteChanged(); ActivateCommand.RaiseCanExecuteChanged();
         VerifyCommand.RaiseCanExecuteChanged(); CancelCommand.RaiseCanExecuteChanged();
-        LoadQuikRoutesCommand.RaiseCanExecuteChanged();
+        LoadQuikAccountDetailsCommand.RaiseCanExecuteChanged();
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        _routeRequest?.Cancel();
+        _accountDetailsRequest?.Cancel();
         CancelVerification();
         ResetEditor();
     }

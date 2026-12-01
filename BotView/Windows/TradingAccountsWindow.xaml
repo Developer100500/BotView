@@ -107,8 +107,10 @@
                         <TextBlock Text="QUIK host / request port" Foreground="#94A3B8"/>
                         <TextBox Text="{Binding QuikHost, UpdateSourceTrigger=PropertyChanged}" Margin="0,4"/>
                         <TextBox Text="{Binding QuikPortText, UpdateSourceTrigger=PropertyChanged}" Margin="0,4"/>
-                        <Button Content="Загрузить счета и виды лимитов" Command="{Binding LoadQuikRoutesCommand}"/>
-                        <ComboBox ItemsSource="{Binding QuikRoutes}" SelectedItem="{Binding QuikRoute}" DisplayMemberPath="Label" Margin="0,4,0,12"/>
+                        <Button Content="Загрузить реквизиты" Command="{Binding LoadQuikAccountDetailsCommand}"/>
+                        <TextBlock x:Name="QuikAccountDetailsLabel" Text="Реквизиты торгового счёта" Foreground="#94A3B8" Margin="0,8,0,0"/>
+                        <ComboBox ItemsSource="{Binding AvailableQuikAccountDetails}" SelectedItem="{Binding SelectedQuikAccountDetails}"
+                                  DisplayMemberPath="Label" AutomationProperties.LabeledBy="{Binding ElementName=QuikAccountDetailsLabel}" Margin="0,4,0,12"/>
                     </StackPanel>
                     <TextBlock Text="API key" Foreground="#94A3B8"/>
                     <PasswordBox x:Name="ApiKeyInput" IsEnabled="{Binding UsesApiKeys}" PasswordChanged="CredentialsChanged" Margin="0,4,0,10"/>
