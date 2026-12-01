@@ -11,7 +11,8 @@ namespace BotView.Tests;
 public sealed class InstrumentCatalogViewModelTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
-    private static readonly Instrument[] Instruments =
+
+    private static readonly TradingInstrument[] Instruments =
     [
         new(new("MOEX", "shares", "TQBR", "SBER"), "TQBR:SBER", "Sberbank", LotSize: 10, PriceStep: 0.01m),
         new(new("MOEX", "bonds", "TQOB", "SU26238RMFS4"), "TQOB:SU26238RMFS4", "OFZ 26238"),
@@ -39,19 +40,25 @@ public sealed class InstrumentCatalogViewModelTests
         Assert.Equal(3, vm.CatalogRows.Count);
         Assert.Equal("All", vm.SelectedCatalogCategory);
         vm.SelectedCatalogCategory = "Bonds";
+
         Assert.Equal("SU26238RMFS4", Assert.Single(vm.CatalogRows).Ticker);
         vm.SelectedCatalogCategory = "All";
         vm.SearchText = "sBeR";
+
         Assert.Equal("SBER", Assert.Single(vm.CatalogRows).Ticker);
         vm.SearchText = "siz6";
+
         Assert.Equal("Futures", Assert.Single(vm.CatalogRows).Type);
         vm.SearchText = "does not exist";
+
         Assert.Empty(vm.CatalogRows);
         Assert.Equal("Found: 0 of 3", vm.CatalogCountText);
         vm.IsSearchDropdownOpen = true;
+
         Assert.False(vm.IsSearchDropdownOpen);
         Assert.Equal(1, provider.Requests);
         await vm.LoadOlderAsync();
+
         Assert.Null(vm.CurrentSeries);
     }
 
@@ -75,8 +82,9 @@ public sealed class InstrumentCatalogViewModelTests
         Assert.Contains("QUIK unavailable", vm.CatalogErrorText);
         Assert.Equal(0, modalErrors);
         Assert.False(vm.IsCatalogLoading);
-        provider.Load = _ => Task.FromResult<IReadOnlyList<Instrument>>([]);
+        provider.Load = _ => Task.FromResult<IReadOnlyList<TradingInstrument>>([]);
         await vm.RefreshCatalogAsync();
+
         Assert.Empty(vm.CatalogRows);
         Assert.Empty(vm.CatalogErrorText);
     }
@@ -91,13 +99,15 @@ public sealed class InstrumentCatalogViewModelTests
         var errors = 0;
         vm.ErrorOccurred += (_, _) => errors++;
         await vm.StartAsync();
+
         Assert.Empty(vm.CatalogRows);
         Assert.Contains("Start Lua", vm.CatalogErrorText);
         Assert.False(vm.IsBlockingBusy);
         Assert.True(vm.RefreshCatalogCommand.CanExecute(null));
         Assert.Equal(0, errors);
-        provider.Load = _ => Task.FromResult<IReadOnlyList<Instrument>>(Instruments);
+        provider.Load = _ => Task.FromResult<IReadOnlyList<TradingInstrument>>(Instruments);
         await vm.RefreshCatalogAsync();
+
         Assert.Equal(3, vm.CatalogRows.Count);
         Assert.Empty(vm.CatalogErrorText);
     }
@@ -107,11 +117,17 @@ public sealed class InstrumentCatalogViewModelTests
     {
         var crypto = new CandleProvider();
         var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var finish = new TaskCompletionSource<IReadOnlyList<Instrument>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource<IReadOnlyList<TradingInstrument>>(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken catalogToken = default;
         var catalog = new CatalogProvider
         {
-            Load = token => { catalogToken = token; requested.TrySetResult(); return finish.Task; }
+            Load = token =>
+            {
+                catalogToken = token;
+                requested.TrySetResult();
+
+                return finish.Task;
+            }
         };
         await using var exchange = new ExchangeService([crypto, catalog], maxRetryAttempts: 1);
         await using var data = new MarketDataService(exchange);
@@ -119,11 +135,13 @@ public sealed class InstrumentCatalogViewModelTests
         var failures = new List<string>();
         vm.ErrorOccurred += (_, message) => failures.Add(message);
         await vm.StartAsync();
+
         Assert.NotNull(vm.CurrentSeries);
         var initialRequests = crypto.CandleRequests;
 
         vm.SelectedExchange = "quik";
         await requested.Task.WaitAsync(TimeSpan.FromSeconds(3), Ct);
+
         Assert.True(vm.IsCatalogLoading);
         Assert.False(vm.IsBlockingBusy);
         Assert.Null(vm.CurrentSeries);
@@ -131,10 +149,12 @@ public sealed class InstrumentCatalogViewModelTests
         Assert.Equal(initialRequests, crypto.CandleRequests);
 
         vm.SelectedExchange = "binance";
+
         Assert.True(catalogToken.IsCancellationRequested);
         await Until(() => vm.CurrentSeries is not null && !vm.IsBusy);
         finish.SetResult(Instruments);
         await Task.Yield();
+
         Assert.Equal("binance", vm.SelectedExchange);
         Assert.False(vm.IsInstrumentCatalogMode);
         Assert.Equal(new[] { "1m" }, vm.Timeframes);
@@ -157,6 +177,7 @@ public sealed class InstrumentCatalogViewModelTests
         vm.SelectedExchange = "quik";
         await Until(() => vm.CatalogRows.Count == 3 && !vm.IsCatalogLoading);
         await pending;
+
         Assert.True(crypto.HistoryToken.IsCancellationRequested);
         Assert.Null(vm.CurrentSeries);
         Assert.Empty(vm.CatalogErrorText);
@@ -169,17 +190,24 @@ public sealed class InstrumentCatalogViewModelTests
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
+
         while (!done()) await Task.Delay(10, timeout.Token);
     }
 
     private sealed class CatalogProvider : IInstrumentProvider
     {
         public ExchangeDefinition Definition { get; } = new("quik", "QUIK / MOEX", "", true, [], "quiksharp", "MOEX");
-        public Func<CancellationToken, Task<IReadOnlyList<Instrument>>> Load { get; set; } =
-            _ => Task.FromResult<IReadOnlyList<Instrument>>(Instruments);
+        public Func<CancellationToken, Task<IReadOnlyList<TradingInstrument>>> Load { get; set; } =
+            _ => Task.FromResult<IReadOnlyList<TradingInstrument>>(Instruments);
         public int Requests { get; private set; }
-        public Task<IReadOnlyList<Instrument>> GetInstrumentsAsync(CancellationToken ct = default)
-        { Requests++; return Load(ct); }
+
+        public Task<IReadOnlyList<TradingInstrument>> GetInstrumentsAsync(CancellationToken ct = default)
+        {
+            Requests++;
+
+            return Load(ct);
+        }
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -190,23 +218,31 @@ public sealed class InstrumentCatalogViewModelTests
         public bool BlockHistory { get; init; }
         public TaskCompletionSource HistoryStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CancellationToken HistoryToken { get; private set; }
-        public Task<IReadOnlyList<Instrument>> GetInstrumentsAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<Instrument>>([new(new("binance", "spot", "", "BTC/USDT"), "BTC/USDT", "Bitcoin")]);
+
+        public Task<IReadOnlyList<TradingInstrument>> GetInstrumentsAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<TradingInstrument>>([new(new("binance", "spot", "", "BTC/USDT"), "BTC/USDT", "Bitcoin")]);
+
         public async Task<Candle[]> GetCandlesAsync(InstrumentKey instrument, string timeframe, DateTimeOffset? beforeExclusive,
             int limit, CancellationToken ct = default)
         {
             CandleRequests++;
             HistoryToken = ct;
             HistoryStarted.TrySetResult();
-            if (BlockHistory) await Task.Delay(Timeout.Infinite, ct);
+
+            if (BlockHistory)
+                await Task.Delay(Timeout.Infinite, ct);
+
             return [new() { Timestamp = 60_000, Open = 1, High = 2, Low = 1, Close = 2, Volume = 1 }];
         }
+
         public async IAsyncEnumerable<CandleUpdate> WatchCandlesAsync(InstrumentKey instrument, string timeframe,
             [EnumeratorCancellation] CancellationToken ct = default)
         {
             await Task.Delay(Timeout.Infinite, ct);
+
             yield break;
         }
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

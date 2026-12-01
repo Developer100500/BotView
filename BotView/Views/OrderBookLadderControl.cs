@@ -27,6 +27,7 @@ public sealed class OrderBookLadderControl : FrameworkElement
     internal decimal? PriceAt(Point position)
     {
         var index = (int)(position.Y / RowHeight);
+
         return position.X >= 0 && position.X < ActualWidth && position.Y >= 0 && position.Y < ActualHeight &&
             index >= 0 && index < _rows.Count ? _rows[index].Price : null;
     }
@@ -38,9 +39,14 @@ public sealed class OrderBookLadderControl : FrameworkElement
         Focusable = true;
         DataContextChanged += (_, _) =>
         {
-            if (_viewModel is not null) _viewModel.PropertyChanged -= OnChanged;
+            if (_viewModel is not null)
+                _viewModel.PropertyChanged -= OnChanged;
+
             _viewModel = DataContext as OrderBookViewModel;
-            if (_viewModel is not null) _viewModel.PropertyChanged += OnChanged;
+
+            if (_viewModel is not null)
+                _viewModel.PropertyChanged += OnChanged;
+
             InvalidateVisual();
         };
     }
@@ -54,6 +60,7 @@ public sealed class OrderBookLadderControl : FrameworkElement
         dc.DrawRectangle(NeutralBackground, null, new Rect(RenderSize));
         _rows = _viewModel?.GetRows((int)(ActualHeight / RowHeight)) ?? [];
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
         for (var i = 0; i < _rows.Count; i++)
         {
             var row = _rows[i];
@@ -66,18 +73,27 @@ public sealed class OrderBookLadderControl : FrameworkElement
                 OrderBookSide.Bid => BidBackground,
                 _ => NeutralBackground
             }, null, rect);
+
             if (row.VolumeFraction > 0)
                 dc.DrawRectangle(row.Side == OrderBookSide.Ask ? AskVolume : BidVolume, null,
                     new Rect(0, y + 1, ActualWidth * row.VolumeFraction, RowHeight - 2));
             if (row.IsBest && ActualWidth > 1)
                 dc.DrawRectangle(null, BestPen, new Rect(.5, y + .5, ActualWidth - 1, RowHeight - 1));
+
             if (row.OwnOrderCount > 0)
             {
                 dc.DrawRectangle(Brushes.DarkOrange, null, new Rect(0, y, 4, RowHeight));
                 Text(dc, $"●{row.OwnOrderCount}", 4, y, 36, Brushes.DarkOrange, true, dpi);
             }
-            var brush = spread ? Brushes.LightGray : row.HasDepth ? Ink : MutedInk;
+
+            var brush = spread switch
+            {
+                true => Brushes.LightGray,
+                false when row.HasDepth => Ink,
+                _ => MutedInk
+            };
             Text(dc, OrderBookViewModel.Format(row.Price), ActualWidth * .34, y, ActualWidth * .34, brush, row.IsBest, dpi);
+
             if (!spread)
             {
                 Text(dc, row.HasDepth ? OrderBookViewModel.Format(row.Amount) : "—", 0, y, ActualWidth * .34, brush, false, dpi);
@@ -124,6 +140,7 @@ public sealed class OrderBookLadderControl : FrameworkElement
         }
 
         var index = (int)(position.Y / RowHeight);
+
         if (index >= 0 && index < _rows.Count && _viewModel is { } viewModel)
         {
             var row = _rows[index];
@@ -135,6 +152,7 @@ public sealed class OrderBookLadderControl : FrameworkElement
     {
         var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(color)!;
         brush.Freeze();
+
         return brush;
     }
 
@@ -142,6 +160,7 @@ public sealed class OrderBookLadderControl : FrameworkElement
     {
         var pen = new Pen(Frozen("#475569"), 1);
         pen.Freeze();
+
         return pen;
     }
 }

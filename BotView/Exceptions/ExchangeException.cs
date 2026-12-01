@@ -28,7 +28,7 @@ namespace BotView.Exceptions
         /// <param name="exchangeName">Name of the exchange</param>
         /// <param name="message">Error message</param>
         /// <param name="errorType">Type of exchange error</param>
-        public ExchangeException(string exchangeName, string message, ExchangeErrorType errorType) 
+        public ExchangeException(string exchangeName, string message, ExchangeErrorType errorType)
             : base(message)
         {
             ExchangeName = exchangeName;
@@ -42,7 +42,7 @@ namespace BotView.Exceptions
         /// <param name="message">Error message</param>
         /// <param name="errorType">Type of exchange error</param>
         /// <param name="errorCode">Error code from exchange API</param>
-        public ExchangeException(string exchangeName, string message, ExchangeErrorType errorType, string errorCode) 
+        public ExchangeException(string exchangeName, string message, ExchangeErrorType errorType, string errorCode)
             : base(message)
         {
             ExchangeName = exchangeName;
@@ -57,7 +57,7 @@ namespace BotView.Exceptions
         /// <param name="message">Error message</param>
         /// <param name="errorType">Type of exchange error</param>
         /// <param name="innerException">Inner exception that caused this error</param>
-        public ExchangeException(string exchangeName, string message, ExchangeErrorType errorType, Exception innerException) 
+        public ExchangeException(string exchangeName, string message, ExchangeErrorType errorType, Exception innerException)
             : base(message, innerException)
         {
             ExchangeName = exchangeName;
@@ -72,7 +72,7 @@ namespace BotView.Exceptions
         /// <param name="errorType">Type of exchange error</param>
         /// <param name="errorCode">Error code from exchange API</param>
         /// <param name="innerException">Inner exception that caused this error</param>
-        public ExchangeException(string exchangeName, string message, ExchangeErrorType errorType, string errorCode, Exception innerException) 
+        public ExchangeException(string exchangeName, string message, ExchangeErrorType errorType, string errorCode, Exception innerException)
             : base(message, innerException)
         {
             ExchangeName = exchangeName;

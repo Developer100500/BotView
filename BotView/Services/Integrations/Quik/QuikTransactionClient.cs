@@ -8,6 +8,7 @@ namespace BotView.Services.Integrations.Quik;
 internal interface IQuikTransactionClient : IAsyncDisposable
 {
     Task<TransactionReply> SendAsync(Transaction transaction, CancellationToken ct);
+
     Task<decimal> MarketPriceAsync(InstrumentKey instrument, OrderSide side, CancellationToken ct);
 }
 
@@ -48,6 +49,7 @@ internal sealed class QuikTransactionClient : IQuikTransactionClient
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         var token = linked.Token;
         var client = await _lease.GetAsync(token).ConfigureAwait(false);
+
         return await DispatchAsync(transaction, client.Trading.SendTransaction,
             handler => client.Events.OnTransReply += handler,
             handler => client.Events.OnTransReply -= handler, _timeout, token).ConfigureAwait(false);
@@ -68,10 +70,12 @@ internal sealed class QuikTransactionClient : IQuikTransactionClient
         }
 
         subscribe(Receive);
+
         try
         {
             token.ThrowIfCancellationRequested();
             var id = await send(transaction).WaitAsync(timeout, token).ConfigureAwait(false);
+
             if (id <= 0)
                 throw new TradingServiceException(new TradingError("TransactionRejected", "QUIK rejected the transaction before exchange acknowledgement."));
 

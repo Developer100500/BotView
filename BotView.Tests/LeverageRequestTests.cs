@@ -11,9 +11,11 @@ public sealed class LeverageRequestTests
     public async Task NativeRequestsSetFuturesLeverageWithoutRoutingFlags(string venue)
     {
         var requests = new List<(Uri Url, string Body)>();
+
         object Respond(object url, object body)
         {
             requests.Add((new Uri(url.ToString()!), body?.ToString() ?? ""));
+
             return venue == "binance"
                 ? new Dictionary<string, object> { ["leverage"] = 10, ["symbol"] = "BTCUSDT", ["maxNotionalValue"] = "1000000" }
                 : new Dictionary<string, object> { ["retCode"] = 0, ["retMsg"] = "OK", ["result"] = new Dictionary<string, object>() };
@@ -21,7 +23,9 @@ public sealed class LeverageRequestTests
 
         var settings = new Dictionary<string, object>
         {
-            ["apiKey"] = "fake", ["secret"] = "fake", ["enableRateLimit"] = false,
+            ["apiKey"] = "fake",
+            ["secret"] = "fake",
+            ["enableRateLimit"] = false,
             ["options"] = new Dictionary<string, object> { ["fetchCurrencies"] = false }
         };
         ccxt.Exchange native = venue == "binance" ? new OfflineBinance(settings, Respond) : new OfflineBybit(settings, Respond);
@@ -40,8 +44,10 @@ public sealed class LeverageRequestTests
         await service.SetLeverageAsync(new(venue, "futures", "", "BTC/USDT:USDT"), 10);
 
         var request = Assert.Single(requests);
+
         Assert.DoesNotContain("type=", request.Body);
         Assert.DoesNotContain("type=", request.Url.Query);
+
         if (venue == "binance")
         {
             Assert.Equal("/fapi/v1/leverage", request.Url.AbsolutePath);
@@ -52,6 +58,7 @@ public sealed class LeverageRequestTests
         {
             Assert.Equal("/v5/position/set-leverage", request.Url.AbsolutePath);
             using var json = JsonDocument.Parse(request.Body);
+
             Assert.Equal("linear", json.RootElement.GetProperty("category").GetString());
             Assert.Equal("BTCUSDT", json.RootElement.GetProperty("symbol").GetString());
             Assert.Equal("10", json.RootElement.GetProperty("buyLeverage").GetString());

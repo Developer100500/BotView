@@ -6,10 +6,10 @@ namespace BotView.Services.Trading;
 public sealed class OrderInputCalculator
 {
     private readonly ITradingService _service;
-    private readonly Instrument _instrument;
+    private readonly TradingInstrument _instrument;
 
     /// <summary>Uses loaded instrument metadata and the provider's precision rules.</summary>
-    public OrderInputCalculator(ITradingService service, Instrument instrument)
+    public OrderInputCalculator(ITradingService service, TradingInstrument instrument)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(instrument);
@@ -27,7 +27,10 @@ public sealed class OrderInputCalculator
                 ? TradingValueCalculator.Calculate(_instrument, 1, price)?.Amount
                     ?? throw new ArgumentException("Monetary valuation metadata is unavailable.")
                 : price * ContractSize;
-            if (one <= 0) throw new ArgumentException("The monetary value must be positive.");
+
+            if (one <= 0)
+                throw new ArgumentException("The monetary value must be positive.");
+
             quantity /= one;
         }
 

@@ -20,10 +20,14 @@ public sealed class AccountOrdersWindowRegistry
     public AccountOrdersWindow Show(TradingAccountProfile profile, InstrumentKey instrument)
     {
         var key = (profile.Id, profile.Environment, profile.Market, instrument);
+
         if (_windows.TryGetValue(key, out var existing))
         {
-            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+
             existing.Activate();
+
             return existing;
         }
 
@@ -31,6 +35,7 @@ public sealed class AccountOrdersWindowRegistry
         _windows.Add(key, window);
         window.Closed += (_, _) => _windows.Remove(key);
         window.Show();
+
         return window;
     }
 

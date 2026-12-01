@@ -31,6 +31,7 @@ namespace BotView.Services.Preferences
             lock (_syncRoot)
             {
                 var document = LoadDocument();
+
                 return document.Exchanges.TryGetValue(exchangeKey, out var symbols)
                     ? symbols.ToArray()
                     : Array.Empty<string>();
@@ -40,6 +41,7 @@ namespace BotView.Services.Preferences
         public bool IsFavorite(string exchange, string symbol)
         {
             string normalizedSymbol = NormalizeSymbol(symbol);
+
             return GetFavorites(exchange).Contains(normalizedSymbol, StringComparer.OrdinalIgnoreCase);
         }
 
@@ -51,6 +53,7 @@ namespace BotView.Services.Preferences
             lock (_syncRoot)
             {
                 var document = LoadDocument();
+
                 if (!document.Exchanges.TryGetValue(exchangeKey, out var symbols))
                 {
                     symbols = new List<string>();
@@ -80,6 +83,7 @@ namespace BotView.Services.Preferences
             lock (_syncRoot)
             {
                 var document = LoadDocument();
+
                 if (ordered.Count == 0)
                 {
                     document.Exchanges.Remove(exchangeKey);
@@ -101,6 +105,7 @@ namespace BotView.Services.Preferences
             lock (_syncRoot)
             {
                 var document = LoadDocument();
+
                 if (!document.Exchanges.TryGetValue(exchangeKey, out var symbols))
                 {
                     return;
@@ -108,6 +113,7 @@ namespace BotView.Services.Preferences
 
                 int removed = symbols.RemoveAll(item =>
                     item.Equals(normalizedSymbol, StringComparison.OrdinalIgnoreCase));
+
                 if (removed == 0)
                 {
                     return;
@@ -134,6 +140,7 @@ namespace BotView.Services.Preferences
                          ?? new FavoritePairsDocument();
 
             var normalized = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var (exchange, symbols) in loaded.Exchanges ?? new Dictionary<string, List<string>>())
             {
                 if (string.IsNullOrWhiteSpace(exchange) || symbols is null)
@@ -151,12 +158,14 @@ namespace BotView.Services.Preferences
 
             loaded.Version = CurrentVersion;
             loaded.Exchanges = normalized;
+
             return loaded;
         }
 
         private void SaveDocument(FavoritePairsDocument document)
         {
             string? directory = Path.GetDirectoryName(_filePath);
+
             if (!string.IsNullOrEmpty(directory))
             {
                 Directory.CreateDirectory(directory);

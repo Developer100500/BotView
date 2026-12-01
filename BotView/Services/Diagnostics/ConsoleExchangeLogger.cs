@@ -23,7 +23,7 @@ namespace BotView.Services.Diagnostics
             var status = success ? "SUCCESS" : "FAILED";
             var symbolInfo = !string.IsNullOrEmpty(symbol) ? $" Symbol: {symbol}" : "";
             var timeframeInfo = !string.IsNullOrEmpty(timeframe) ? $" Timeframe: {timeframe}" : "";
-            
+
             Console.WriteLine($"{_prefix} API REQUEST [{status}] {exchange.ToUpper()}/{endpoint} " +
                             $"Duration: {duration.TotalMilliseconds:F0}ms{symbolInfo}{timeframeInfo}");
         }
@@ -38,7 +38,7 @@ namespace BotView.Services.Diagnostics
         {
             var contextInfo = !string.IsNullOrEmpty(context) ? $" Context: {context}" : "";
             Console.WriteLine($"{_prefix} ERROR [{exchange.ToUpper()}]: {exception.Message}{contextInfo}");
-            
+
             if (exception.InnerException != null)
             {
                 Console.WriteLine($"{_prefix} Inner exception: {exception.InnerException.Message}");

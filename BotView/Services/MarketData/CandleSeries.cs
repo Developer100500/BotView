@@ -11,8 +11,8 @@ public interface ICandleSeriesReader
 public enum LiveCandleChange
 {
     Stale, // The update is older than the current candle and was ignored.
-	Updated, // The current live candle was inserted or replaced.
-	Closed // The previous live candle closed and a new one became live.
+    Updated, // The current live candle was inserted or replaced.
+    Closed // The previous live candle closed and a new one became live.
 }
 
 /// <summary>A stable view of closed blocks plus a value copy of the current live candle.</summary>
@@ -38,9 +38,13 @@ public readonly struct CandleSeriesSnapshot
 
     public int Count => (_prefixCounts?.Length > 0 ? _prefixCounts[^1] : 0)
         + _forwardClosedCount + (_live.HasValue ? 1 : 0);
+
     public int ClosedCount => Count - (_live.HasValue ? 1 : 0);
+
     public Candle? Live => _live;
+
     public long? OldestTimestamp => Count > 0 ? this[0].Timestamp : null;
+
     public long? NewestClosedTimestamp => ClosedCount > 0 ? this[ClosedCount - 1].Timestamp : null;
 
     /// <summary>Reads a candle by its index across sealed blocks, Forward, and the live value.</summary>
@@ -53,6 +57,7 @@ public readonly struct CandleSeriesSnapshot
 
             // Forward's closed candles use its array; the live candle comes from the value copy.
             int sealedCount = _prefixCounts[^1];
+
             if (index >= sealedCount + _forwardClosedCount)
                 return _live!.Value;
             if (index >= sealedCount)
@@ -62,6 +67,7 @@ public readonly struct CandleSeriesSnapshot
             int block = Array.BinarySearch(_prefixCounts, index);
             // A missing value belongs to the block immediately before its insertion point.
             block = block >= 0 ? block : ~block - 1;
+
             return _blocks[block][index - _prefixCounts[block]];
         }
     }
@@ -75,9 +81,11 @@ public readonly struct CandleSeriesSnapshot
         // Closed blocks are ordered by time, so skip blocks wholly left of the viewport.
         int first = 0;
         int end = _blocks.Length - 1;
+
         while (first < end)
         {
             int middle = first + (end - first) / 2;
+
             if (_blocks[middle][^1].Timestamp < fromTimestamp)
                 first = middle + 1;
             else
@@ -89,15 +97,18 @@ public readonly struct CandleSeriesSnapshot
         {
             // Forward has spare capacity, so only its closed slots can be read from the array.
             int length = block == _blocks.Length - 1 ? _forwardClosedCount : _blocks[block].Length;
+
             if (length == 0 || _blocks[block][length - 1].Timestamp < fromTimestamp)
                 continue;
             if (_blocks[block][0].Timestamp > toTimestamp)
                 yield break;
 
             int baseIndex = _prefixCounts[block];
+
             for (int i = 0; i < length; i++)
             {
                 var candle = _blocks[block][i];
+
                 if (candle.Timestamp >= fromTimestamp && candle.Timestamp <= toTimestamp)
                     yield return (baseIndex + i, candle);
             }
@@ -140,6 +151,7 @@ public sealed class CandleSeries : ICandleSeriesReader
         {
             // The published indexes are reused; only the mutable live value is copied here.
             var live = _hasLive ? _blocks[^1][_forwardClosedCount] : (Candle?)null;
+
             return new CandleSeriesSnapshot(_publishedBlocks, _prefixCounts, _forwardClosedCount, live);
         }
     }
@@ -150,6 +162,7 @@ public sealed class CandleSeries : ICandleSeriesReader
         // Keep the last value for each timestamp before splitting the batch into blocks.
         var ordered = (candles ?? Array.Empty<Candle>()).OrderBy(c => c.Timestamp)
             .GroupBy(c => c.Timestamp).Select(g => g.Last()).ToArray();
+
         lock (_sync)
         {
             _blocks.Clear();
@@ -158,11 +171,13 @@ public sealed class CandleSeries : ICandleSeriesReader
             // All but the newest candle become immutable closed blocks.
             AddSealedBlocks(ordered.AsSpan(0, Math.Max(0, ordered.Length - 1)), atFront: false);
             _blocks.Add(new Candle[CandleChunkSize]);
+
             if (ordered.Length > 0)
             {
                 _blocks[^1][0] = ordered[^1];
                 _hasLive = true;
             }
+
             // Block composition changed, so publish new reference and prefix indexes.
             PublishBlockIndex();
         }
@@ -177,6 +192,7 @@ public sealed class CandleSeries : ICandleSeriesReader
     {
         var ordered = (older ?? Array.Empty<Candle>()).OrderBy(c => c.Timestamp)
             .GroupBy(c => c.Timestamp).Select(g => g.Last()).ToArray();
+
         lock (_sync)
         {
             // Reject overlap with the current oldest candle, including duplicates.
@@ -185,11 +201,14 @@ public sealed class CandleSeries : ICandleSeriesReader
                 ? ordered.Where(c => c.Timestamp < oldest.Value).ToArray()
                 : ordered;
             addedCandles = accepted;
+
             if (accepted.Length == 0)
                 return 0;
+
             // Insert new block references on the left without moving existing candle values.
             AddSealedBlocks(accepted, atFront: true);
             PublishBlockIndex();
+
             return accepted.Length;
         }
     }
@@ -199,33 +218,42 @@ public sealed class CandleSeries : ICandleSeriesReader
     {
         var ordered = (newer ?? Array.Empty<Candle>()).OrderBy(c => c.Timestamp)
             .GroupBy(c => c.Timestamp).Select(g => g.Last()).ToArray();
+
         lock (_sync)
         {
             int added = 0;
+
             foreach (var candle in ordered)
             {
                 // A catch-up candle must be newer than closed data but older than the live candle.
                 var newest = GetNewestClosedTimestampUnsafe();
+
                 if (newest.HasValue && candle.Timestamp <= newest.Value)
                     continue;
                 if (_hasLive && candle.Timestamp >= _blocks[^1][_forwardClosedCount].Timestamp)
                     continue;
+
                 Candle live = default;
                 bool hadLive = _hasLive;
+
                 // Make room before live; appending may also seal a full Forward block.
                 if (hadLive)
                 {
                     live = _blocks[^1][_forwardClosedCount];
                     _hasLive = false;
                 }
+
                 AppendClosedUnsafe(candle);
+
                 if (hadLive)
                 {
                     _blocks[^1][_forwardClosedCount] = live;
                     _hasLive = true;
                 }
+
                 added++;
             }
+
             return added;
         }
     }
@@ -237,12 +265,15 @@ public sealed class CandleSeries : ICandleSeriesReader
         {
             closed = default;
             var forward = _blocks[^1];
+
             if (!_hasLive)
             {
                 // Start a live candle only after the newest closed timestamp.
                 var newest = GetNewestClosedTimestampUnsafe();
+
                 if (newest.HasValue && updated.Timestamp <= newest.Value)
                     return LiveCandleChange.Stale;
+
                 if (_forwardClosedCount == CandleChunkSize)
                 {
                     _blocks.Add(new Candle[CandleChunkSize]);
@@ -250,24 +281,30 @@ public sealed class CandleSeries : ICandleSeriesReader
                     PublishBlockIndex();
                     forward = _blocks[^1];
                 }
+
                 forward[_forwardClosedCount] = updated;
                 _hasLive = true;
+
                 return LiveCandleChange.Updated;
             }
 
             var current = forward[_forwardClosedCount];
+
             if (updated.Timestamp < current.Timestamp)
                 return LiveCandleChange.Stale;
+
             if (updated.Timestamp == current.Timestamp)
             {
                 // A tick changes only the current Forward slot; block indexes stay unchanged.
                 forward[_forwardClosedCount] = updated;
+
                 return LiveCandleChange.Updated;
             }
 
             // Time advanced: keep the previous value as closed and move live to the next slot.
             closed = current;
             _forwardClosedCount++;
+
             if (_forwardClosedCount == CandleChunkSize)
             {
                 // The filled array stays in the list by reference; allocate only a new Forward.
@@ -275,7 +312,9 @@ public sealed class CandleSeries : ICandleSeriesReader
                 _forwardClosedCount = 0;
                 PublishBlockIndex();
             }
+
             _blocks[^1][_forwardClosedCount] = updated;
+
             return LiveCandleChange.Closed;
         }
     }
@@ -285,10 +324,13 @@ public sealed class CandleSeries : ICandleSeriesReader
     {
         lock (_sync)
         {
-            if (!_hasLive || _blocks[^1][_forwardClosedCount].Timestamp != timestamp) return false;
+            if (!_hasLive || _blocks[^1][_forwardClosedCount].Timestamp != timestamp)
+                return false;
+
             var candle = _blocks[^1][_forwardClosedCount];
             _hasLive = false;
             AppendClosedUnsafe(candle);
+
             return true;
         }
     }
@@ -297,6 +339,7 @@ public sealed class CandleSeries : ICandleSeriesReader
     private void AppendClosedUnsafe(Candle candle)
     {
         _blocks[^1][_forwardClosedCount++] = candle;
+
         if (_forwardClosedCount == CandleChunkSize)
         {
             // Keep the filled array as a sealed block and start an empty Forward.
@@ -312,8 +355,10 @@ public sealed class CandleSeries : ICandleSeriesReader
         foreach (var block in _blocks)
             if (block != _blocks[^1] && block.Length > 0)
                 return block[0].Timestamp;
+
         if (_forwardClosedCount > 0)
             return _blocks[^1][0].Timestamp;
+
         return _hasLive ? _blocks[^1][0].Timestamp : null;
     }
 
@@ -322,6 +367,7 @@ public sealed class CandleSeries : ICandleSeriesReader
     {
         if (_forwardClosedCount > 0)
             return _blocks[^1][_forwardClosedCount - 1].Timestamp;
+
         return _blocks.Count > 1 ? _blocks[^2][^1].Timestamp : null;
     }
 
@@ -329,9 +375,11 @@ public sealed class CandleSeries : ICandleSeriesReader
     private void AddSealedBlocks(ReadOnlySpan<Candle> candles, bool atFront)
     {
         var blocks = new List<Candle[]>();
+
         // The final sealed block may be shorter than CandleChunkSize.
         for (int offset = 0; offset < candles.Length; offset += CandleChunkSize)
             blocks.Add(candles.Slice(offset, Math.Min(CandleChunkSize, candles.Length - offset)).ToArray());
+
         if (atFront)
             _blocks.InsertRange(0, blocks);
         else
@@ -345,14 +393,17 @@ public sealed class CandleSeries : ICandleSeriesReader
         _publishedBlocks = _blocks.ToArray();
         var prefix = new int[_blocks.Count];
         int count = 0;
+
         for (int i = 0; i < _blocks.Count; i++)
         {
             // Prefix[i] is the global index of this block's first candle.
             prefix[i] = count;
+
             // Forward's occupied slots are tracked separately from its 250-slot capacity.
             if (i < _blocks.Count - 1)
                 count += _blocks[i].Length;
         }
+
         _prefixCounts = prefix;
     }
 }

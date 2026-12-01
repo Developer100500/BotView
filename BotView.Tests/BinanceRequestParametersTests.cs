@@ -67,9 +67,15 @@ public sealed class BinanceRequestParametersTests
                 "/api/v3/account" => new Dictionary<string, object> { ["balances"] = new List<object>() },
                 "/api/v3/order" => new Dictionary<string, object>
                 {
-                    ["symbol"] = "BTCUSDT", ["orderId"] = "1", ["clientOrderId"] = "bv-original",
-                    ["status"] = "NEW", ["type"] = "LIMIT", ["side"] = "BUY",
-                    ["price"] = "77000", ["origQty"] = "0.0001", ["executedQty"] = "0"
+                    ["symbol"] = "BTCUSDT",
+                    ["orderId"] = "1",
+                    ["clientOrderId"] = "bv-original",
+                    ["status"] = "NEW",
+                    ["type"] = "LIMIT",
+                    ["side"] = "BUY",
+                    ["price"] = "77000",
+                    ["origQty"] = "0.0001",
+                    ["executedQty"] = "0"
                 },
                 _ => throw new InvalidOperationException("Unexpected endpoint in the offline request fixture.")
             };

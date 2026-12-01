@@ -100,6 +100,7 @@ public sealed class OrderPositionDisplayTests
                 content.UpdateLayout();
 
                 var grid = FindOrderTable(content)!;
+
                 Assert.NotNull(grid);
 
                 grid.ItemsSource = orders;
@@ -108,6 +109,7 @@ public sealed class OrderPositionDisplayTests
                 grid.UpdateLayout();
 
                 var column = Assert.Single(grid.Columns.OfType<DataGridTextColumn>(), c => Equals(c.Header, "Position"));
+
                 Assert.Equal("Long", Assert.IsType<TextBlock>(column.GetCellContent(orders[0])).Text);
                 Assert.Equal("Short", Assert.IsType<TextBlock>(column.GetCellContent(orders[1])).Text);
             }
@@ -121,12 +123,14 @@ public sealed class OrderPositionDisplayTests
                 {
                     window.Close();
                 }
+
                 manager?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
         });
 
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+
         Assert.True(thread.Join(TimeSpan.FromSeconds(10)));
 
         if (failure is not null)

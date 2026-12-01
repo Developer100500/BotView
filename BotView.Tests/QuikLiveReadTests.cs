@@ -25,8 +25,10 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
         var options = QuikConnectionOptions.Load();
         await using var catalog = new QuikInstrumentProvider();
         var instruments = await catalog.GetInstrumentsAsync(Ct);
+
         output.WriteLine($"Catalog: {instruments.Count} listings; TQBR={instruments.Count(i => i.Key.Board == "TQBR")}; SPBFUT={instruments.Count(i => i.Key.Board == "SPBFUT")}.");
         await using var reader = new QuikTradingService(options);
+
         Assert.True(await reader.ConnectedAsync(Ct));
 
         foreach (var board in new[] { "TQBR", "SPBFUT" })
@@ -42,8 +44,10 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
             await first.DisposeAsync();
             await Task.Delay(TimeSpan.FromSeconds(15), Ct);
             await WaitLiveAsync(second);
+
             Assert.True(await reader.ConnectedAsync(Ct));
             var snapshot = second.Current.Snapshot!;
+
             Assert.Equal(instrument.Key, snapshot.Market.Instrument!.Key);
             Assert.Empty(assertions.Failures);
             output.WriteLine($"{instrument.Symbol}: bid levels={snapshot.Bids.Count}, ask levels={snapshot.Asks.Count}; closing another consumer preserved live reading.");
@@ -69,7 +73,9 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
         /// <summary>Restores listener ownership after the opt-in test completes.</summary>
         protected override void Dispose(bool disposing)
         {
-            if (disposing) Trace.Listeners.Remove(this);
+            if (disposing)
+                Trace.Listeners.Remove(this);
+
             base.Dispose(disposing);
         }
     }
@@ -85,12 +91,15 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
         var instruments = await catalog.GetInstrumentsAsync(Ct);
         await using var reader = new QuikTradingService(options);
         var accountDetails = await StepAsync("account details discovery", () => reader.DiscoverAccountDetailsAsync(Ct));
+
         output.WriteLine($"Available account detail entries: {accountDetails.Count}. Account identifiers and financial values are omitted.");
+
         Assert.NotEmpty(accountDetails);
 
         foreach (var board in new[] { "TQBR", "SPBFUT" })
         {
             var details = accountDetails.FirstOrDefault(r => r.Classes.Contains(board, StringComparison.Ordinal));
+
             if (details is null)
             {
                 output.WriteLine($"{board}: the terminal returned no account details; account reads for this market were not verified.");
@@ -103,12 +112,14 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
                 TradingEnvironment.Production, board == "SPBFUT" ? TradingMarket.MoexFutures : TradingMarket.MoexShares,
                 new(options.Host, options.Port, details.Firm, details.Client, details.Account, details.LimitKind));
             await using var service = new QuikTradingService(profile);
+
             Assert.False(service.CanExecuteTrades);
             await StepAsync($"{board} instrument", () => service.FetchInstrumentAsync(instrument.Key, Ct));
             var balance = await StepAsync($"{board} balance", () => service.FetchBalanceAsync(Ct));
             var orders = await StepAsync($"{board} regular/conditional orders", () => service.FetchOpenOrdersAsync(instrument.Key, Ct));
             var trades = await StepAsync($"{board} executions", () => service.FetchMyTradesAsync(instrument.Key, Ct));
             var positions = await StepAsync($"{board} positions", () => service.FetchPositionsAsync(instrument.Key, Ct));
+
             Assert.Equal(service.Account, balance.Account);
             Assert.All(orders, o => Assert.Equal(instrument.Key, o.Reference.Instrument));
             Assert.All(trades, t => Assert.Equal(instrument.Key, t.Order.Instrument));
@@ -127,18 +138,24 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
     }
 
     /// <summary>Prefers liquid instruments but accepts empty depth when the market is closed.</summary>
-    private async Task<Instrument> FindDepthAsync(QuikTradingService reader, IReadOnlyList<Instrument> instruments, string board)
+    private async Task<TradingInstrument> FindDepthAsync(QuikTradingService reader, IReadOnlyList<TradingInstrument> instruments, string board)
     {
         var candidates = instruments.Where(i => i.Key.Board == board && i.PriceStep is > 0 && i.LotSize > 0)
             .OrderByDescending(i => i.Key.SecurityId == "SBER" || i.Key.SecurityId.StartsWith("Si", StringComparison.OrdinalIgnoreCase))
             .Take(8).ToArray();
+
         Assert.NotEmpty(candidates);
+
         foreach (var candidate in candidates)
         {
             var book = await StepAsync($"{board} depth", () => reader.BookAsync(candidate.Key, Ct));
-            if (book.Bids.Count > 0 || book.Asks.Count > 0) return candidate;
+
+            if (book.Bids.Count > 0 || book.Asks.Count > 0)
+                return candidate;
         }
+
         output.WriteLine($"{board}: sampled depth is empty; verifying subscription and heartbeat only.");
+
         return candidates[0];
     }
 
@@ -146,11 +163,13 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
     private static async Task WaitLiveAsync(IOrderBookSubscription subscription)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
+
         while (subscription.Current.Connection != OrderBookConnection.Live)
         {
             Assert.True(DateTimeOffset.UtcNow < deadline, $"QUIK subscription did not become live: {subscription.Current.Connection}.");
             await Task.Delay(50, Ct);
         }
+
         Assert.NotNull(subscription.Current.Snapshot);
     }
 
@@ -161,6 +180,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
         catch (Exception ex)
         {
             Assert.Fail($"Read-only QUIK stage '{stage}' failed: {ex.GetType().Name}.");
+
             throw;
         }
     }

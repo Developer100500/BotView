@@ -12,8 +12,12 @@ public sealed class InMemoryCredentialStore : ICredentialStore, ICredentialNotif
 
     public bool Contains(Guid profileId)
     {
-        lock (_sync) { ObjectDisposedException.ThrowIf(_disposed, this);
-        return _credentials.ContainsKey(profileId); }
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            return _credentials.ContainsKey(profileId);
+        }
     }
 
     public AccountCredentials? Read(Guid profileId)
@@ -21,6 +25,7 @@ public sealed class InMemoryCredentialStore : ICredentialStore, ICredentialNotif
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+
             return _credentials.TryGetValue(profileId, out var value) ? value.Copy() : null;
         }
     }
@@ -32,9 +37,13 @@ public sealed class InMemoryCredentialStore : ICredentialStore, ICredentialNotif
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             var copy = credentials.Copy();
-            if (_credentials.Remove(profileId, out var old)) old.Dispose();
+
+            if (_credentials.Remove(profileId, out var old))
+                old.Dispose();
+
             _credentials.Add(profileId, copy);
         }
+
         CredentialsChanged?.Invoke(profileId);
     }
 
@@ -44,8 +53,11 @@ public sealed class InMemoryCredentialStore : ICredentialStore, ICredentialNotif
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_credentials.Remove(profileId, out var old)) old.Dispose();
+
+            if (_credentials.Remove(profileId, out var old))
+                old.Dispose();
         }
+
         CredentialsChanged?.Invoke(profileId);
     }
 
@@ -53,8 +65,11 @@ public sealed class InMemoryCredentialStore : ICredentialStore, ICredentialNotif
     {
         lock (_sync)
         {
-            if (_disposed) return;
+            if (_disposed)
+                return;
+
             foreach (var credentials in _credentials.Values) credentials.Dispose();
+
             _credentials.Clear();
             _disposed = true;
         }

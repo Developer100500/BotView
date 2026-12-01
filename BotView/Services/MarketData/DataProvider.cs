@@ -34,12 +34,15 @@ namespace BotView.Services.MarketData
                 }
 
                 var candles = await _exchangeService.GetCandlestickDataAsync(exchange, symbol, timeframe, limit);
+
                 Debug.WriteLine($"Successfully loaded {candles.Length} candles from {exchange} for {symbol} ({timeframe})");
+
                 return candles;
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"Failed to load real data: {ex.Message}");
+
                 return null;
             }
         }

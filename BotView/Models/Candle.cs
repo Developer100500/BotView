@@ -12,6 +12,7 @@ public readonly record struct Candle
     public double Volume { get; init; }
 
     public DateTimeOffset OpenTimeUtc => DateTimeOffset.FromUnixTimeMilliseconds(Timestamp);
+
     public DateTime GetDateTime() => OpenTimeUtc.UtcDateTime;
 }
 

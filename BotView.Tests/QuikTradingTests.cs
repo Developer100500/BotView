@@ -9,6 +9,7 @@ public sealed class QuikTradingTests
 {
     private static readonly InstrumentKey Share = new("MOEX", "shares", "TQBR", "SBER");
     private static readonly InstrumentKey Future = new("MOEX", "futures", "SPBFUT", "SiZ6");
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Supplies only detached account data; every native command is captured in memory.</summary>
@@ -19,11 +20,12 @@ public sealed class QuikTradingTests
         reader = new Mock<IQuikAccountReader>();
         reader.Setup(r => r.ConnectedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         reader.Setup(r => r.InstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((InstrumentKey key, CancellationToken _) => new Instrument(key, key.SecurityId, "Test", PriceStep: .05m));
+            .ReturnsAsync((InstrumentKey key, CancellationToken _) => new TradingInstrument(key, key.SecurityId, "Test", PriceStep: .05m));
         reader.Setup(r => r.BalanceAsync(profile, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AccountSnapshot(QuikTradingService.Context(profile), [], [], [], DateTimeOffset.UtcNow));
         reader.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         transactions.Setup(t => t.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
         return new QuikTradingService(profile, reader.Object, transactions.Object);
     }
 
@@ -33,6 +35,7 @@ public sealed class QuikTradingTests
         var client = new Mock<IQuikTransactionClient>(MockBehavior.Strict);
         client.Setup(t => t.SendAsync(It.IsAny<Transaction>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new TransactionReply { TransID = 7, Status = status, OrderNum = orderNumber });
+
         return client;
     }
 
@@ -66,7 +69,10 @@ public sealed class QuikTradingTests
     public async Task MarketOrderUsesCorrectNativePrice(bool futures, OrderSide side, decimal price)
     {
         var transactions = Transactions();
-        if (futures) transactions.Setup(t => t.MarketPriceAsync(Future, side, It.IsAny<CancellationToken>())).ReturnsAsync(price);
+
+        if (futures)
+            transactions.Setup(t => t.MarketPriceAsync(Future, side, It.IsAny<CancellationToken>())).ReturnsAsync(price);
+
         await using var service = Service(futures, transactions, out _);
 
         var result = await service.CreateMarketOrderAsync(new MarketOrderRequest(futures ? Future : Share, side, 1), Ct);
@@ -92,9 +98,12 @@ public sealed class QuikTradingTests
 
         Assert.Equal(OrderState.Open, result.State);
         Assert.Equal(1, result.FilledQuantity);
-        transactions.Verify(t => t.SendAsync(It.Is<Transaction>(v => category == OrderCategory.Regular
-            ? v.ACTION == TransactionAction.KILL_ORDER && v.ORDER_KEY == "42"
-            : v.ACTION == TransactionAction.KILL_STOP_ORDER && v.STOP_ORDER_KEY == "42"), It.IsAny<CancellationToken>()), Times.Once);
+        transactions.Verify(t => t.SendAsync(
+            It.Is<Transaction>(v => category == OrderCategory.Regular
+                ? v.ACTION == TransactionAction.KILL_ORDER && v.ORDER_KEY == "42"
+                : v.ACTION == TransactionAction.KILL_STOP_ORDER && v.STOP_ORDER_KEY == "42"),
+            It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     /// <summary>Native rejections and missing acknowledgements are never retried or exposed as successful orders.</summary>
@@ -171,6 +180,7 @@ public sealed class QuikTradingTests
             callback!(new TransactionReply { TransID = 8, Status = 3, OrderNum = 100 });
             callback!(new TransactionReply { TransID = 7, Status = 1 });
             callback!(new TransactionReply { TransID = 7, Status = 3, OrderNum = 99 });
+
             return Task.FromResult(7L);
         }
 
@@ -196,6 +206,7 @@ public sealed class QuikTradingTests
         {
             sent++;
             value.TRANS_ID = 7;
+
             return Task.FromResult(rejected ? -7L : 7L);
         }
 

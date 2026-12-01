@@ -32,7 +32,10 @@ public sealed class TradingServiceTests
         Assert.Equal(10, native.Leverage);
         Assert.Equal(key.SecurityId, native.Symbol);
         Assert.DoesNotContain("type", native.Parameters.Keys);
-        if (venue == "bybit") Assert.Equal("linear", native.Parameters["category"]);
+
+        if (venue == "bybit")
+            Assert.Equal("linear", native.Parameters["category"]);
+
         Assert.DoesNotContain("positionIdx", native.Parameters.Keys);
         Assert.DoesNotContain("positionSide", native.Parameters.Keys);
         Assert.Equal(0, native.Calls);
@@ -53,6 +56,7 @@ public sealed class TradingServiceTests
 
         await using var spot = new CryptoTradingService(profile with { Market = TradingMarket.CryptoSpot }, new CapturingExchange());
         await Assert.ThrowsAsync<NotSupportedException>(() => spot.SetLeverageAsync(key with { Market = "spot" }, 10));
+
         Assert.Equal(0, native.LeverageCalls);
     }
 
@@ -76,6 +80,7 @@ public sealed class TradingServiceTests
         var key = new InstrumentKey(venue, futures ? "futures" : "spot", "", symbol);
         var direction = side == "sell" ? OrderSide.Sell : OrderSide.Buy;
         OrderSnapshot result;
+
         if (market)
         {
             result = await service.CreateMarketOrderAsync(new(key, direction, 2,
@@ -86,6 +91,7 @@ public sealed class TradingServiceTests
             result = await service.CreateLimitOrderAsync(new(key, direction, 2, 100, PostOnly: true,
                 ReduceOnly: futures, PositionSide: futures ? PositionSide.Short : null, Hedged: futures ? true : null));
         }
+
         Assert.Equal(new OrderReference(key, "1"), result.Reference);
         Assert.Equal(1, native.Calls);
         Assert.Equal(symbol, native.Symbol);
@@ -93,11 +99,13 @@ public sealed class TradingServiceTests
         Assert.Equal(market ? "market" : "limit", native.Type);
         Assert.Equal(2d, native.Amount);
         Assert.Equal(market ? null : 100d, native.Price);
+
         if (market)
         {
             Assert.DoesNotContain("postOnly", native.Parameters.Keys);
             Assert.DoesNotContain("timeInForce", native.Parameters.Keys);
         }
+
         if (!futures)
         {
             Assert.DoesNotContain("type", native.Parameters.Keys);
@@ -108,7 +116,9 @@ public sealed class TradingServiceTests
         else
         {
             Assert.Equal(true, native.Parameters["reduceOnly"]);
-            if (venue == "binance") Assert.Equal("SHORT", native.Parameters["positionSide"]);
+
+            if (venue == "binance")
+                Assert.Equal("SHORT", native.Parameters["positionSide"]);
             else Assert.Equal(2, native.Parameters["positionIdx"]);
         }
     }
@@ -130,6 +140,7 @@ public sealed class TradingServiceTests
         var profile = new TradingAccountProfile(Guid.NewGuid(), "Fake", venue, TradingEnvironment.Testnet, TradingMarket.UsdtFutures);
         await using var service = new CryptoTradingService(profile, native);
         var key = new InstrumentKey(venue, "futures", "", "BTC/USDT:USDT");
+
         Task<OrderSnapshot> SendAsync() => market
             ? service.CreateMarketOrderAsync(new(key, OrderSide.Buy, 1, PositionSide: side, Hedged: hedged))
             : service.CreateLimitOrderAsync(new(key, OrderSide.Sell, 1, 100, PositionSide: side, Hedged: hedged));
@@ -140,22 +151,36 @@ public sealed class TradingServiceTests
         Assert.Equal(0, native.PositionModeCalls);
         Assert.Equal(0, native.PositionFetches);
         Assert.DoesNotContain("reduceOnly", native.Parameters.Keys);
-        if (venue == "binance") Assert.Equal("future", native.Parameters["type"]);
-        if (venue == "bybit") Assert.Equal("linear", native.Parameters["category"]);
-        if (venue != "binance") Assert.DoesNotContain("positionSide", native.Parameters.Keys);
-        if (venue != "bybit") Assert.DoesNotContain("positionIdx", native.Parameters.Keys);
-        if (venue != "okx") Assert.DoesNotContain("posSide", native.Parameters.Keys);
+
+        if (venue == "binance")
+            Assert.Equal("future", native.Parameters["type"]);
+        if (venue == "bybit")
+            Assert.Equal("linear", native.Parameters["category"]);
+        if (venue != "binance")
+            Assert.DoesNotContain("positionSide", native.Parameters.Keys);
+        if (venue != "bybit")
+            Assert.DoesNotContain("positionIdx", native.Parameters.Keys);
+        if (venue != "okx")
+            Assert.DoesNotContain("posSide", native.Parameters.Keys);
+
         if (!hedged)
         {
-            if (venue == "binance") Assert.Equal("BOTH", native.Parameters["positionSide"]);
-            if (venue == "bybit") Assert.Equal(0, native.Parameters["positionIdx"]);
-            if (venue == "okx") Assert.Equal("net", native.Parameters["posSide"]);
+            if (venue == "binance")
+                Assert.Equal("BOTH", native.Parameters["positionSide"]);
+            if (venue == "bybit")
+                Assert.Equal(0, native.Parameters["positionIdx"]);
+            if (venue == "okx")
+                Assert.Equal("net", native.Parameters["posSide"]);
+
             return;
         }
 
-        if (venue == "binance") Assert.Equal(side == PositionSide.Long ? "LONG" : "SHORT", native.Parameters["positionSide"]);
-        if (venue == "bybit") Assert.Equal(side == PositionSide.Long ? 1 : 2, native.Parameters["positionIdx"]);
-        if (venue == "okx") Assert.Equal(side == PositionSide.Long ? "long" : "short", native.Parameters["posSide"]);
+        if (venue == "binance")
+            Assert.Equal(side == PositionSide.Long ? "LONG" : "SHORT", native.Parameters["positionSide"]);
+        if (venue == "bybit")
+            Assert.Equal(side == PositionSide.Long ? 1 : 2, native.Parameters["positionIdx"]);
+        if (venue == "okx")
+            Assert.Equal(side == PositionSide.Long ? "long" : "short", native.Parameters["posSide"]);
     }
 
     /// <summary>A hedge order needs a leg, and a one-way order must not invent one.</summary>
@@ -166,6 +191,7 @@ public sealed class TradingServiceTests
     public async Task FuturesOrdersStopWhenTheModeAndSideDisagree(bool? hedged, PositionSide? side, bool unavailable)
     {
         var native = new CapturingExchange { ReportedHedged = hedged };
+
         if (unavailable)
         {
             native.has["fetchPositionMode"] = false;
@@ -179,8 +205,11 @@ public sealed class TradingServiceTests
             new(key, OrderSide.Buy, 1, PositionSide: side, Hedged: unavailable ? null : hedged)));
 
         Assert.Equal(0, native.Calls);
-        if (unavailable) Assert.Contains("did not report", error.Message);
-        else if (hedged == true) Assert.Contains("Select Long or Short", error.Message);
+
+        if (unavailable)
+            Assert.Contains("did not report", error.Message);
+        else if (hedged == true)
+            Assert.Contains("Select Long or Short", error.Message);
         else Assert.Contains("Buy or Sell only", error.Message);
     }
 
@@ -211,6 +240,7 @@ public sealed class TradingServiceTests
         var conflictMode = await service.FetchPositionModeAsync(key);
         var conflict = await Assert.ThrowsAsync<TradingServiceException>(() =>
             service.CreateMarketOrderAsync(new(key, OrderSide.Buy, 1, Hedged: conflictMode)));
+
         Assert.Contains("did not report", conflict.Message);
         Assert.Equal(1, native.Calls);
     }
@@ -224,6 +254,7 @@ public sealed class TradingServiceTests
         await using var service = new CryptoTradingService(profile, native);
         var error = await Assert.ThrowsAsync<TradingServiceException>(() =>
             service.CreateMarketOrderAsync(new(new("kraken", "futures", "", "BTC/USDT:USDT"), OrderSide.Buy, 1, Hedged: false)));
+
         Assert.Contains("not supported", error.Message);
         Assert.Equal(0, native.Calls);
         Assert.Equal(0, native.PositionModeCalls);
@@ -244,12 +275,20 @@ public sealed class TradingServiceTests
     {
         var key = new InstrumentKey("binance", "futures", "", "BTC/USDT:USDT");
         var info = new Dictionary<string, object> { [field] = value };
-        if (field == "positionSide") info["positionIdx"] = 1;
+
+        if (field == "positionSide")
+            info["positionIdx"] = 1;
+
         var order = new ccxt.Order
         {
-            id = "1", side = "buy", type = "limit", status = "open", info = info
+            id = "1",
+            side = "buy",
+            type = "limit",
+            status = "open",
+            info = info
         };
         var snapshot = CcxtTradingMapper.MapOrder(order, key);
+
         Assert.Equal(expected == "" ? null : Enum.Parse<PositionSide>(expected), snapshot.PositionSide);
     }
 
@@ -300,6 +339,7 @@ public sealed class TradingServiceTests
         Assert.Equal(CcxtMarketDataProvider.MapInstrument(nativeMarkets[key.SecurityId], "binance", 4), instrument);
         Assert.Equal(key, instrument.Key);
         Assert.Equal(.01m, instrument.PriceStep);
+
         if (market == TradingMarket.CryptoSpot)
         {
             Assert.Equal(QuantityUnit.BaseAsset, instrument.QuantityUnit);
@@ -325,6 +365,7 @@ public sealed class TradingServiceTests
         var key = new InstrumentKey("binance", instrumentMarket, "", symbol);
 
         await Assert.ThrowsAsync<TradingServiceException>(() => service.FetchInstrumentAsync(key));
+
         Assert.Equal(0, native.Calls);
     }
 
@@ -342,6 +383,7 @@ public sealed class TradingServiceTests
             : new InstrumentKey("binance", "spot", "", "BTC/USDT");
 
         await Assert.ThrowsAsync<TradingServiceException>(() => service.CreateMarketOrderAsync(new(key, OrderSide.Buy, 1)));
+
         Assert.Equal(0, native.Calls);
     }
 
@@ -356,10 +398,15 @@ public sealed class TradingServiceTests
         await using var service = new CryptoTradingService(profile, native);
         var key = new InstrumentKey("binance", "spot", "", "BTC/USDT");
 
-        await Assert.ThrowsAsync<TradingServiceException>(() => marketOrder
-            ? service.CreateMarketOrderAsync(new MarketOrderRequest(key, OrderSide.Buy, 1, Hedged: true))
-            : service.CreateLimitOrderAsync(new LimitOrderRequest(key, OrderSide.Buy, 1, 100, Hedged: true)));
+        await Assert.ThrowsAsync<TradingServiceException>(() =>
+        {
+            if (marketOrder)
+                return service.CreateMarketOrderAsync(new MarketOrderRequest(key, OrderSide.Buy, 1, Hedged: true));
+
+            return service.CreateLimitOrderAsync(new LimitOrderRequest(key, OrderSide.Buy, 1, 100, Hedged: true));
+        });
         await Assert.ThrowsAsync<NotSupportedException>(() => service.FetchPositionModeAsync(key));
+
         Assert.Empty(await service.FetchPositionsAsync(key));
         Assert.Equal(0, native.Calls);
         Assert.Equal(0, native.PositionModeCalls);
@@ -400,6 +447,7 @@ public sealed class TradingServiceTests
         if (market == TradingMarket.CryptoSpot)
         {
             await Assert.ThrowsAsync<TradingServiceException>(() => service.FetchTradingPairsAsync("BTC/USDT"));
+
             return;
         }
 
@@ -416,6 +464,7 @@ public sealed class TradingServiceTests
         await using var service = new CryptoTradingService(profile, native);
         var key = new InstrumentKey("binance", "spot", "", "BTC/USDT");
         var order = await service.CreateLimitOrderAsync(new(key, OrderSide.Sell, 1.23456m, 100.123m));
+
         Assert.Equal(1.2345d, native.Amount);
         Assert.Equal(100.12d, native.Price);
         Assert.Equal("sell", native.Side);
@@ -431,6 +480,7 @@ public sealed class TradingServiceTests
         await using var service = new CryptoTradingService(profile, native);
         var key = new InstrumentKey("binance", "spot", "", "BTC/USDT");
         var error = await Assert.ThrowsAsync<TradingServiceException>(() => service.CreateMarketOrderAsync(new(key, OrderSide.Buy, 1)));
+
         Assert.Equal(1, native.Calls);
         Assert.Equal("OutcomeUnknown", error.Error.Code);
         Assert.Contains("outcome is unknown", error.Message);
@@ -447,6 +497,7 @@ public sealed class TradingServiceTests
         using var stop = new CancellationTokenSource();
         stop.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.CreateMarketOrderAsync(new(new("binance", "spot", "", "BTC/USDT"), OrderSide.Buy, 1), stop.Token));
+
         Assert.Equal(0, native.Calls);
     }
 
@@ -455,8 +506,10 @@ public sealed class TradingServiceTests
     public void ExchangeErrorsNeverExposeRequestSecrets()
     {
         var error = new ccxt.InvalidOrder("https://example.invalid/?signature=secret {\"code\":-1,\"msg\":\"Use BOTH in one-way mode\"}");
+
         Assert.Equal("Use BOTH in one-way mode", TradingErrorText.FromException(error));
         var unsafeError = new ccxt.InvalidOrder("{\"msg\":\"https://example.invalid?apiKey=secret\"}");
+
         Assert.DoesNotContain("secret", TradingErrorText.FromException(unsafeError));
     }
 
@@ -477,9 +530,17 @@ public sealed class TradingServiceTests
         var transport = TradingServiceFactory.CreateExchange(new(Guid.NewGuid(), "Fake", venue, environment, market), credentials);
         var api = (Dictionary<string, object>)((Dictionary<string, object>)transport.urls)["api"];
         var endpoint = venue == "binance" && market == TradingMarket.UsdtFutures ? "fapiPrivate" : "private";
+
         Assert.Contains(expectedHost, transport.implodeHostname(api[endpoint]));
         Assert.False(transport.verbose);
-        Assert.Equal(market == TradingMarket.CryptoSpot ? "spot" : venue == "binance" ? "future" : "swap", transport.options["defaultType"]);
+        var expectedType = (market, venue) switch
+        {
+            (TradingMarket.CryptoSpot, _) => "spot",
+            (_, "binance") => "future",
+            _ => "swap"
+        };
+
+        Assert.Equal(expectedType, transport.options["defaultType"]);
         await transport.Close();
     }
 
@@ -540,6 +601,7 @@ public sealed class TradingServiceTests
         public override Task<ccxt.PositionModeInfo> FetchPositionMode(string symbol = null!, object parameters = null!)
         {
             PositionModeCalls++;
+
             return Task.FromResult(new ccxt.PositionModeInfo { hedged = ReportedHedged });
         }
 
@@ -547,6 +609,7 @@ public sealed class TradingServiceTests
         public override Task<List<ccxt.Position>> FetchPositions(object symbols = null!, object parameters = null!)
         {
             PositionFetches++;
+
             return Task.FromResult(Positions);
         }
 
@@ -561,11 +624,19 @@ public sealed class TradingServiceTests
             Amount = Convert.ToDouble(amount);
             Price = price is null ? null : Convert.ToDouble(price);
             Parameters = new((Dictionary<string, object>)parameters);
-            if (Failure is not null) return Task.FromException<ccxt.Order>(Failure);
+
+            if (Failure is not null)
+                return Task.FromException<ccxt.Order>(Failure);
+
             return Task.FromResult(new ccxt.Order
             {
-                id = "1", symbol = symbol, type = type, side = side,
-                amount = amount, price = price, status = "open"
+                id = "1",
+                symbol = symbol,
+                type = type,
+                side = side,
+                amount = amount,
+                price = price,
+                status = "open"
             });
         }
     }

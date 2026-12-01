@@ -110,6 +110,7 @@ namespace BotView.Tests
                 new object[] { timestamp, 4235.4, 4240.6, 4230.0, 4230.7, 37.72941911 });
 
             var expectedDateTime = DateTimeOffset.FromUnixTimeMilliseconds(timestamp).DateTime;
+
             Assert.Equal(expectedDateTime, candle.GetDateTime());
         }
     }

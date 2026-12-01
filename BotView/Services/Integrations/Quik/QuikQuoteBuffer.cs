@@ -13,12 +13,16 @@ internal sealed class QuikQuoteBuffer
         lock (_sync)
         {
             ct.ThrowIfCancellationRequested();
-            if (_latest.TryGetValue(key, out var snapshot)) return Task.FromResult(snapshot);
+
+            if (_latest.TryGetValue(key, out var snapshot))
+                return Task.FromResult(snapshot);
+
             if (!_pending.TryGetValue(key, out var pending))
             {
                 pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _pending.Add(key, pending);
             }
+
             return pending.Task.WaitAsync(timeout, ct);
         }
     }
@@ -29,7 +33,9 @@ internal sealed class QuikQuoteBuffer
         lock (_sync)
         {
             _latest[key] = snapshot;
-            if (_pending.Remove(key, out var pending)) pending.TrySetResult(snapshot);
+
+            if (_pending.Remove(key, out var pending))
+                pending.TrySetResult(snapshot);
         }
     }
 }

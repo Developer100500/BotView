@@ -7,5 +7,6 @@ namespace BotView.Services.MarketData;
 public interface IInstrumentProvider : IAsyncDisposable
 {
     ExchangeDefinition Definition { get; }
-    Task<IReadOnlyList<Instrument>> GetInstrumentsAsync(CancellationToken ct = default);
+
+    Task<IReadOnlyList<TradingInstrument>> GetInstrumentsAsync(CancellationToken ct = default);
 }

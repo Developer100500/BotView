@@ -16,6 +16,7 @@ public sealed class TradingSessionManager : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private int _revision;
     private bool _disposed;
+
     public int Revision => Volatile.Read(ref _revision);
 
     /// <summary>Builds the application manager without reading credentials or connecting until requested.</summary>
@@ -38,8 +39,11 @@ public sealed class TradingSessionManager : IAsyncDisposable
         _profiles = profiles;
         _credentials = credentials;
         _factory = factory;
-        if (profiles is ITradingProfileNotifications changes) changes.Changed += ProfilesChanged;
-        if (credentials is ICredentialNotifications keys) keys.CredentialsChanged += CredentialsChanged;
+
+        if (profiles is ITradingProfileNotifications changes)
+            changes.Changed += ProfilesChanged;
+        if (credentials is ICredentialNotifications keys)
+            keys.CredentialsChanged += CredentialsChanged;
     }
 
     /// <summary>Returns profile metadata only; missing keys remain an explicit UI state.</summary>
@@ -51,18 +55,25 @@ public sealed class TradingSessionManager : IAsyncDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         var token = linked.Token;
         await _gate.WaitAsync(token).ConfigureAwait(false);
+
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             await RetireCoreAsync().ConfigureAwait(false);
-            lock (_sync) if (_sessions.TryGetValue(profileId, out var existing)) return existing;
+
+            lock (_sync) if (_sessions.TryGetValue(profileId, out var existing))
+                return existing;
+
             var revision = Revision;
             var profile = _profiles.Load().Profiles.SingleOrDefault(p => p.Id == profileId)
                 ?? throw new TradingServiceException(new("ProfileMissing", "The selected account no longer exists."));
             using var credentials = profile.Exchange == "quik" ? null : _credentials.Read(profileId);
+
             if (profile.Exchange != "quik" && credentials is null)
                 throw new TradingServiceException(new("KeysRequired", "Enter and save this account's API keys first."));
+
             ITradingService? client = null;
+
             try
             {
                 client = _factory(profile, credentials);
@@ -80,6 +91,7 @@ public sealed class TradingSessionManager : IAsyncDisposable
                     client = null;
                     _sessions[profileId] = service;
                     _sessionProfiles[profileId] = profile;
+
                     return service;
                 }
             }
@@ -98,8 +110,11 @@ public sealed class TradingSessionManager : IAsyncDisposable
         {
             Interlocked.Increment(ref _revision);
             _invalidated.Add(id);
-            if (_sessions.TryGetValue(id, out var service)) service.Suspend();
+
+            if (_sessions.TryGetValue(id, out var service))
+                service.Suspend();
         }
+
         _ = RetireAsync();
     }
 
@@ -107,6 +122,7 @@ public sealed class TradingSessionManager : IAsyncDisposable
     private void ProfilesChanged()
     {
         Dictionary<Guid, TradingAccountProfile>? profiles = null;
+
         try { profiles = _profiles.Load().Profiles.ToDictionary(p => p.Id); }
         catch (Exception) { }
 
@@ -126,6 +142,7 @@ public sealed class TradingSessionManager : IAsyncDisposable
                 }
             }
         }
+
         _ = RetireAsync();
     }
 
@@ -133,6 +150,7 @@ public sealed class TradingSessionManager : IAsyncDisposable
     private async Task RetireAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
+
         try { await RetireCoreAsync().ConfigureAwait(false); }
         finally { _gate.Release(); }
     }
@@ -141,16 +159,20 @@ public sealed class TradingSessionManager : IAsyncDisposable
     private async Task RetireCoreAsync()
     {
         TradingAccountSession[] retired;
+
         lock (_sync)
         {
             retired = _sessions.Where(p => _invalidated.Contains(p.Key)).Select(p => p.Value).Distinct().ToArray();
+
             foreach (var id in _sessions.Where(p => retired.Contains(p.Value)).Select(p => p.Key).ToArray())
             {
                 _sessions.Remove(id);
                 _sessionProfiles.Remove(id);
             }
+
             _invalidated.Clear();
         }
+
         foreach (var session in retired) try { await session.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
     }
 
@@ -158,14 +180,25 @@ public sealed class TradingSessionManager : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
-        if (_profiles is ITradingProfileNotifications changes) changes.Changed -= ProfilesChanged;
-        if (_credentials is ICredentialNotifications keys) keys.CredentialsChanged -= CredentialsChanged;
+
+        if (_profiles is ITradingProfileNotifications changes)
+            changes.Changed -= ProfilesChanged;
+        if (_credentials is ICredentialNotifications keys)
+            keys.CredentialsChanged -= CredentialsChanged;
+
         await _stop.CancelAsync().ConfigureAwait(false);
         await _gate.WaitAsync().ConfigureAwait(false);
+
         try
         {
             TradingAccountSession[] sessions;
-            lock (_sync) { sessions = _sessions.Values.Distinct().ToArray(); _sessions.Clear(); }
+
+            lock (_sync)
+            {
+                sessions = _sessions.Values.Distinct().ToArray();
+                _sessions.Clear();
+            }
+
             foreach (var session in sessions) try { await session.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
         }
         finally { _gate.Release(); }

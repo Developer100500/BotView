@@ -40,6 +40,7 @@ public static class TradingServiceFactory
         settings["secret"] = credentials?.Secret ?? "";
         settings["verbose"] = false;
         var options = (Dictionary<string, object>)settings["options"];
+
         if (profile.Market == TradingMarket.UsdtFutures)
         {
             options["defaultType"] = profile.Exchange == "binance" ? "future" : "swap";
@@ -55,7 +56,10 @@ public static class TradingServiceFactory
             "bybit" => new ccxt.pro.bybit(settings),
             _ => throw new NotSupportedException("Trading supports Binance and Bybit only.")
         };
-        if (profile.Environment == TradingEnvironment.Testnet) exchange.setSandboxMode(true);
+
+        if (profile.Environment == TradingEnvironment.Testnet)
+            exchange.setSandboxMode(true);
+
         return exchange;
     }
 }

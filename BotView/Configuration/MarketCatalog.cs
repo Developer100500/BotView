@@ -80,12 +80,14 @@ public static class MarketCatalog
     /// Calendar months are not fixed durations and must not be confused with lowercase m.</summary>
     public static bool TryGetTimeframe(string? id, out TimeframeDefinition? timeframe)
     {
-        if (TimeframesById.TryGetValue(id ?? string.Empty, out timeframe)) return true;
+        if (TimeframesById.TryGetValue(id ?? string.Empty, out timeframe))
+            return true;
 
         if (string.IsNullOrEmpty(id) || id.Length < 2 ||
             !int.TryParse(id.AsSpan(0, id.Length - 1), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var count) || count <= 0) return false;
-        
+                System.Globalization.CultureInfo.InvariantCulture, out var count) || count <= 0)
+            return false;
+
         var unitTicks = id[^1] switch
         {
             's' => TimeSpan.TicksPerSecond,
@@ -95,12 +97,16 @@ public static class MarketCatalog
             'w' => TimeSpan.TicksPerDay * 7,
             _ => 0L
         };
-        if (unitTicks == 0) return false;
+
+        if (unitTicks == 0)
+            return false;
+
         try
         {
             var duration = TimeSpan.FromTicks(checked(unitTicks * count));
             var demoCount = (int)Math.Clamp(TimeSpan.TicksPerDay / duration.Ticks, 30L, 1440L);
             timeframe = new TimeframeDefinition(id, duration, demoCount);
+
             return true;
         }
         catch (OverflowException) { return false; }

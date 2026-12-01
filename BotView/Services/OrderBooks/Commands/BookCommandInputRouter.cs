@@ -24,38 +24,50 @@ public sealed class BookCommandInputRouter : IDisposable
     /// <summary>Releases gesture state and window references when a book closes.</summary>
     public void Unregister(OrderBookLadderControl ladder)
     {
-        if (_books.Remove(ladder, out var controller)) controller.Reset();
+        if (_books.Remove(ladder, out var controller))
+            controller.Reset();
     }
 
     /// <summary>Gates text/menu/dialog input before consuming keyboard or pointer gestures.</summary>
     private void OnInput(object sender, PreProcessInputEventArgs e)
     {
         var input = e.StagingItem.Input;
-        if (input is not KeyEventArgs && input is not MouseButtonEventArgs && input is not MouseWheelEventArgs) return;
+
+        if (input is not KeyEventArgs && input is not MouseButtonEventArgs && input is not MouseWheelEventArgs)
+            return;
+
         if (input is KeyEventArgs release && release.RoutedEvent == Keyboard.PreviewKeyUpEvent)
         {
             var physical = release.Key == Key.System ? release.SystemKey : release.Key;
+
             foreach (var controller in _books.Values) controller.KeyUp(physical);
+
             release.Handled |= _handledKeys.Remove(physical);
+
             return;
         }
 
         var activeWindow = Application.Current?.Windows.OfType<Window>().SingleOrDefault(w => w.IsActive);
+
         if (activeWindow is not MainWindow && activeWindow is not OrderBookWindow ||
             activeWindow.OwnedWindows.OfType<Window>().Any(w => w.IsVisible && w.IsActive) ||
             IsEditing(Keyboard.FocusedElement as DependencyObject))
         {
             ResetModes();
+
             return;
         }
 
         var ladder = Ancestor<OrderBookLadderControl>(Mouse.DirectlyOver as DependencyObject);
+
         if (ladder is null || !_books.TryGetValue(ladder, out var target) ||
             Window.GetWindow(ladder) is not BotView.Windows.OrderBookWindow ||
             Ancestor<MenuBase>(Mouse.DirectlyOver as DependencyObject) is not null ||
             Ancestor<MenuBase>(Keyboard.FocusedElement as DependencyObject) is not null)
         {
-            if (input is MouseButtonEventArgs) ResetModes();
+            if (input is MouseButtonEventArgs)
+                ResetModes();
+
             return;
         }
 
@@ -65,6 +77,7 @@ public sealed class BookCommandInputRouter : IDisposable
                 (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Windows)) == 0)
             {
                 var physical = key.Key == Key.System ? key.SystemKey : key.Key;
+
                 if (target.KeyDown(physical, key.IsRepeat))
                 {
                     key.Handled = true;
@@ -97,9 +110,12 @@ public sealed class BookCommandInputRouter : IDisposable
     {
         while (element is not null)
         {
-            if (element is T match) return match;
+            if (element is T match)
+                return match;
+
             element = element is Visual ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element);
         }
+
         return null;
     }
 
@@ -107,7 +123,9 @@ public sealed class BookCommandInputRouter : IDisposable
     public void Dispose()
     {
         _input.PreProcessInput -= OnInput;
+
         foreach (var controller in _books.Values) controller.Reset();
+
         _books.Clear();
         _handledKeys.Clear();
     }

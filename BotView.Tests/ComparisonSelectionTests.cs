@@ -36,6 +36,7 @@ public sealed class ComparisonSelectionTests
         Assert.Equal("ETH/USDT", vm.ComparisonSymbol);
         Assert.Same(comparison.Object.Series, vm.CurrentComparisonSeries);
         vm.RemoveComparisonCommand.Execute(null);
+
         Assert.Null(vm.CurrentComparisonSeries);
         comparison.Verify(x => x.Dispose(), Times.Once);
         primary.Verify(x => x.Dispose(), Times.Never);
@@ -57,8 +58,10 @@ public sealed class ComparisonSelectionTests
                 if (key.Symbol == "ETH/USDT" && key.Timeframe == "1d")
                 {
                     pending.TrySetResult(ct);
+
                     return WaitForCancellation(ct);
                 }
+
                 return Task.FromResult(Subscription(key.Symbol, key.Timeframe).Object);
             });
         using var vm = new MainWindowViewModel(new DatabaseService(), new Mock<IDataProvider>().Object,
@@ -97,6 +100,7 @@ public sealed class ComparisonSelectionTests
             exchange.Object, market.Object, new MetricsController(exchange.Object));
         await vm.StartAsync();
         vm.SelectComparisonResultCommand.Execute("ETH/USDT");
+
         Assert.NotNull(vm.CurrentComparisonSeries);
 
         vm.SelectedSymbol = "ETH/USDT";
@@ -130,6 +134,7 @@ public sealed class ComparisonSelectionTests
             {
                 comparisonSeries.PrependHistory(new[] { Candle(now.AddDays(-11), 8) });
                 fetched.TrySetResult();
+
                 return 1;
             });
         using var vm = new MainWindowViewModel(new DatabaseService(), new Mock<IDataProvider>().Object,
@@ -157,9 +162,15 @@ public sealed class ComparisonSelectionTests
         market.Setup(x => x.SubscribeAsync(It.IsAny<CandleCacheKey>(), It.IsAny<int>(),
                 It.IsAny<CancellationToken>()))
             .Returns((CandleCacheKey key, int _, CancellationToken _) =>
-                key.Symbol == "ETH/USDT"
-                    ? Task.FromException<IMarketDataSubscription>(new InvalidOperationException("market unavailable"))
-                    : Task.FromResult(Subscription(key.Symbol, key.Timeframe).Object));
+            {
+                if (key.Symbol == "ETH/USDT")
+                {
+                    return Task.FromException<IMarketDataSubscription>(
+                        new InvalidOperationException("market unavailable"));
+                }
+
+                return Task.FromResult(Subscription(key.Symbol, key.Timeframe).Object);
+            });
         using var vm = new MainWindowViewModel(new DatabaseService(), new Mock<IDataProvider>().Object,
             exchange.Object, market.Object, new MetricsController(exchange.Object));
         await vm.StartAsync();
@@ -182,8 +193,13 @@ public sealed class ComparisonSelectionTests
         var pending = new TaskCompletionSource<IMarketDataSubscription>(TaskCreationOptions.RunContinuationsAsynchronously);
         var market = new Mock<IMarketDataService>();
         market.Setup(x => x.SubscribeAsync(It.IsAny<CandleCacheKey>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Returns((CandleCacheKey key, int _, CancellationToken _) => key.Symbol == "ETH/USDT"
-                ? pending.Task : Task.FromResult(Subscription(key.Symbol, key.Timeframe).Object));
+            .Returns((CandleCacheKey key, int _, CancellationToken _) =>
+            {
+                if (key.Symbol == "ETH/USDT")
+                    return pending.Task;
+
+                return Task.FromResult(Subscription(key.Symbol, key.Timeframe).Object);
+            });
         using var vm = new MainWindowViewModel(new DatabaseService(), new Mock<IDataProvider>().Object,
             exchange.Object, market.Object, new MetricsController(exchange.Object));
         await vm.StartAsync();
@@ -196,6 +212,7 @@ public sealed class ComparisonSelectionTests
         vm.RemoveComparisonCommand.Execute(null);
         pending.SetResult(stale.Object);
         await released.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
         Assert.Null(vm.CurrentComparisonSeries);
         Assert.Null(vm.ComparisonSymbol);
         Assert.Equal(0, readyCount);
@@ -224,6 +241,7 @@ public sealed class ComparisonSelectionTests
                 var history = new[] { Candle(now.AddDays(-10), 45) };
                 series.PrependHistory(history);
                 comparison.Raise(x => x.OlderCandlesLoaded += null, history);
+
                 return 1;
             });
         using var vm = new MainWindowViewModel(new DatabaseService(), new Mock<IDataProvider>().Object,
@@ -233,6 +251,7 @@ public sealed class ComparisonSelectionTests
         vm.ComparisonDataChanged += _ => changes++;
         vm.ComparisonSeriesReady += (_, _, _) => vm.RequestComparisonHistory(now.AddDays(-5));
         vm.SelectComparisonResultCommand.Execute("ETH/USDT");
+
         Assert.Equal(1, changes);
     }
 
@@ -242,6 +261,7 @@ public sealed class ComparisonSelectionTests
         var mock = new Mock<IMarketDataSubscription>();
         mock.SetupGet(x => x.Key).Returns(new CandleCacheKey("binance", symbol, timeframe));
         mock.SetupGet(x => x.Series).Returns(new CandleSeries());
+
         return mock;
     }
 
@@ -249,6 +269,7 @@ public sealed class ComparisonSelectionTests
     private static async Task<IMarketDataSubscription> WaitForCancellation(CancellationToken ct)
     {
         await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+
         throw new InvalidOperationException();
     }
 

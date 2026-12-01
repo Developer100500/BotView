@@ -12,49 +12,50 @@ namespace BotView.Services.Integrations.Ccxt
         /// <summary>Copies a validated CCXT batch to an array, preserving the existing fallback for missing numeric values.</summary>
         public static Candle[] ConvertFromCCXT(List<ccxt.OHLCV> ccxtData, string timeframe)
         {
-			if (ccxtData == null || ccxtData.Count == 0)
-			{
-				throw new DataConversionException("CCXT data cannot be null", DataConversionErrorType.EmptyData);
-			}
-
-			if (string.IsNullOrWhiteSpace(timeframe))
-			{
-				throw new DataConversionException("Timeframe cannot be null or empty", DataConversionErrorType.InvalidFormat);
-			}
-
-			try
+            if (ccxtData == null || ccxtData.Count == 0)
             {
-				var candles = new Candle[ccxtData.Count];
+                throw new DataConversionException("CCXT data cannot be null", DataConversionErrorType.EmptyData);
+            }
 
-				for (int i = 0; i < ccxtData.Count; i++)
-				{
-					var source = ccxtData[i];
+            if (string.IsNullOrWhiteSpace(timeframe))
+            {
+                throw new DataConversionException("Timeframe cannot be null or empty", DataConversionErrorType.InvalidFormat);
+            }
 
-					long timestamp = source.timestamp.GetValueOrDefault();
-					double open = source.open.GetValueOrDefault();
-					double high = source.high.GetValueOrDefault();
-					double low = source.low.GetValueOrDefault();
-					double close = source.close.GetValueOrDefault();
-					double volume = source.volume.GetValueOrDefault();
+            try
+            {
+                var candles = new Candle[ccxtData.Count];
 
-					bool valid =
-						timestamp > 0 &&
-						high >= low &&
-						double.IsFinite(open) && double.IsFinite(high) &&
+                for (int i = 0; i < ccxtData.Count; i++)
+                {
+                    var source = ccxtData[i];
+
+                    long timestamp = source.timestamp.GetValueOrDefault();
+                    double open = source.open.GetValueOrDefault();
+                    double high = source.high.GetValueOrDefault();
+                    double low = source.low.GetValueOrDefault();
+                    double close = source.close.GetValueOrDefault();
+                    double volume = source.volume.GetValueOrDefault();
+
+                    bool valid =
+                        timestamp > 0 &&
+                        high >= low &&
+                        double.IsFinite(open) && double.IsFinite(high) &&
                         double.IsFinite(low) && double.IsFinite(close) && double.IsFinite(volume) &&
-						volume >= 0;
+                        volume >= 0;
 
-					if (!valid)
-						throw new DataConversionException(
-							$"Invalid candle data at index {i}", DataConversionErrorType.InvalidFormat, i
-					    );
+                    if (!valid)
+                        throw new DataConversionException(
+                            $"Invalid candle data at index {i}", DataConversionErrorType.InvalidFormat, i
+                        );
 
-					candles[i] = new Candle { Timestamp = timestamp, Open = open, High = high, Low = low, Close = close, Volume = volume };
-				}
+                    candles[i] = new Candle { Timestamp = timestamp, Open = open, High = high, Low = low, Close = close, Volume = volume };
+                }
 
-				ValidateEndpointTimestamps(candles);
-				return candles;
-			}
+                ValidateEndpointTimestamps(candles);
+
+                return candles;
+            }
             catch (DataConversionException)
             {
                 throw;
@@ -87,6 +88,7 @@ namespace BotView.Services.Integrations.Ccxt
                 }
 
                 var candles = new Candle[ccxtData.Length];
+
                 for (int i = 0; i < ccxtData.Length; i++)
                 {
                     try
@@ -101,6 +103,7 @@ namespace BotView.Services.Integrations.Ccxt
                 }
 
                 ValidateEndpointTimestamps(candles);
+
                 return candles;
             }
             catch (DataConversionException)
@@ -119,6 +122,7 @@ namespace BotView.Services.Integrations.Ccxt
         {
             if (candles.Length == 0)
                 return;
+
             _ = candles[0].GetDateTime();
             _ = candles[^1].GetDateTime();
         }
@@ -203,6 +207,7 @@ namespace BotView.Services.Integrations.Ccxt
             for (int i = 0; i < data.Length; i++)
             {
                 var candle = data[i];
+
                 if (candle == null)
                 {
                     return false;

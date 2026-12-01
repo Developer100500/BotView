@@ -8,6 +8,7 @@ public interface ITradingProfileNotifications { event Action? Changed; }
 public interface ITradingAccountStore
 {
     TradingAccountsSettings Load();
+
     void Save(TradingAccountsSettings settings);
 }
 

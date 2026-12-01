@@ -40,7 +40,9 @@ namespace BotView
         private void CatalogContextMenu(object sender, MouseButtonEventArgs e)
         {
             if (FindAncestor<DataGridRow>(e.OriginalSource as DependencyObject)?.DataContext is not InstrumentCatalogRow row ||
-                row.ClassCode is not ("TQBR" or "SPBFUT")) return;
+                row.ClassCode is not ("TQBR" or "SPBFUT"))
+                return;
+
             var menu = new ContextMenu();
             var book = new MenuItem { Header = "Стакан · только чтение" };
             book.Click += (_, _) => OpenQuikBook(row.Instrument);
@@ -51,30 +53,43 @@ namespace BotView
         }
 
         /// <summary>Opens a full MOEX listing against an explicit configured terminal endpoint.</summary>
-        private void OpenQuikBook(Instrument instrument)
+        private void OpenQuikBook(TradingInstrument instrument)
         {
             try
             {
                 var options = Configuration.QuikConnectionOptions.Load();
                 var accounts = App.TradingAccounts.Load();
                 var profile = accounts.Profiles.SingleOrDefault(p => p.Id == accounts.ActiveProfiles.GetValueOrDefault("quik"));
-                if (profile?.Quik is { } route) options = options with { Host = route.Host, Port = route.Port };
+
+                if (profile?.Quik is { } route)
+                    options = options with { Host = route.Host, Port = route.Port };
+
                 var connection = $"quik:{options.Host}:{options.Port}";
                 var key = (connection, instrument.Key);
+
                 if (_quikBooks.TryGetValue(key, out var existing))
                 {
-                    if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+                    if (existing.WindowState == WindowState.Minimized)
+                        existing.WindowState = WindowState.Normal;
+
                     existing.Activate();
+
                     return;
                 }
+
                 var market = instrument.Key.Market == "futures" ? TradingMarket.MoexFutures : TradingMarket.MoexShares;
                 var window = new Windows.OrderBookWindow("quik", instrument.Symbol,
                     new Services.Integrations.Quik.QuikOrderBookService(options), App.TradingSessions,
                     profile?.Environment ?? TradingEnvironment.Production, market,
                     (selected, listing) => (_ordersWindows ??= new(this, App.TradingSessions)).Show(selected, listing),
-                    instrument, connection) { Owner = this };
+                    instrument, connection)
+                { Owner = this };
                 _quikBooks.Add(key, window);
-                window.Closed += (_, _) => { _quikBooks.Remove(key); _orderBookCleanup.Add(window.CleanupTask); };
+                window.Closed += (_, _) =>
+                {
+                    _quikBooks.Remove(key);
+                    _orderBookCleanup.Add(window.CleanupTask);
+                };
                 window.Show();
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "QUIK"); }
@@ -120,8 +135,10 @@ namespace BotView
             _quoteUpdateTimer.Tick += async (_, _) =>
             {
                 var moversRefresh = _viewModel.MarketMovers.RefreshAsync();
+
                 if (_viewModel.FuturesQuote is { } quote)
                     await quote.RefreshAsync();
+
                 await moversRefresh;
             };
 
@@ -139,9 +156,12 @@ namespace BotView
                 {
                     _tradingAccountsWindow.WindowState = WindowState.Normal;
                 }
+
                 _tradingAccountsWindow.Activate();
+
                 return;
             }
+
             var window = new Windows.TradingAccountsWindow(App.TradingAccounts, App.TradingCredentials, App.AccountVerifier)
             {
                 Owner = this
@@ -163,7 +183,9 @@ namespace BotView
                         ReferenceEquals(series, _viewModel.CurrentComparisonSeries))
                         chartView.SetComparison(series, symbol);
                 }
-                if (Dispatcher.CheckAccess()) Apply();
+
+                if (Dispatcher.CheckAccess())
+                    Apply();
                 else Dispatcher.Invoke(Apply);
             };
             _viewModel.ComparisonSeriesCleared += version =>
@@ -174,7 +196,9 @@ namespace BotView
                     if (version == _viewModel.CurrentComparisonVersion)
                         chartView.ClearComparison();
                 }
-                if (Dispatcher.CheckAccess()) Clear();
+
+                if (Dispatcher.CheckAccess())
+                    Clear();
                 else Dispatcher.Invoke(Clear);
             };
             _viewModel.ComparisonDataChanged += version => Dispatcher.InvokeAsync(() =>
@@ -190,7 +214,9 @@ namespace BotView
                     if (version == _viewModel.CurrentSeriesVersion && _viewModel.CurrentSeries == null)
                         chartView.SetSeries(new CandleSeries(), timeframe);
                 }
-                if (Dispatcher.CheckAccess()) Clear();
+
+                if (Dispatcher.CheckAccess())
+                    Clear();
                 else Dispatcher.Invoke(Clear);
             };
             _viewModel.LiveCandleUpdated += c =>
@@ -242,10 +268,12 @@ namespace BotView
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
             _quoteUpdateTimer.Start();
+
             if (_viewModel.FuturesQuote is { } quote)
             {
                 _ = quote.RefreshAsync();
             }
+
             await _viewModel.StartAsync();
         }
 
@@ -278,6 +306,7 @@ namespace BotView
             }
 
             var item = ItemsControl.ContainerFromElement(listBox, e.OriginalSource as DependencyObject) as ListBoxItem;
+
             if (item?.DataContext is string symbol)
             {
                 _viewModel.SelectSearchResultCommand.Execute(symbol);
@@ -288,12 +317,14 @@ namespace BotView
         private void lstTradingPairs_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             _draggedFavorite = null;
+
             if (e.OriginalSource is not DependencyObject source || FindAncestor<Button>(source) != null)
             {
                 return;
             }
 
             var item = ItemsControl.ContainerFromElement(lstTradingPairs, source) as ListBoxItem;
+
             if (item?.DataContext is not TradingPairModel pair)
             {
                 return;
@@ -311,6 +342,7 @@ namespace BotView
             }
 
             Point position = e.GetPosition(null);
+
             if (Math.Abs(position.Y - _favoriteDragStart.Y) < SystemParameters.MinimumVerticalDragDistance)
             {
                 return;
@@ -337,17 +369,20 @@ namespace BotView
             }
 
             int oldIndex = _viewModel.favTradingPairs.IndexOf(dragged);
+
             if (oldIndex < 0)
             {
                 return;
             }
 
             int insertIndex = _viewModel.favTradingPairs.Count;
+
             if (e.OriginalSource is DependencyObject source &&
                 ItemsControl.ContainerFromElement(lstTradingPairs, source) is ListBoxItem container &&
                 container.DataContext is TradingPairModel target)
             {
                 insertIndex = _viewModel.favTradingPairs.IndexOf(target);
+
                 if (e.GetPosition(container).Y > container.ActualHeight / 2)
                 {
                     insertIndex++;
@@ -360,6 +395,7 @@ namespace BotView
             }
 
             insertIndex = Math.Clamp(insertIndex, 0, _viewModel.favTradingPairs.Count - 1);
+
             if (oldIndex != insertIndex)
             {
                 _viewModel.MoveFavorite(oldIndex, insertIndex);
@@ -386,20 +422,28 @@ namespace BotView
         // RMB on a trading pair item
         private void Pair_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (_viewModel.IsInstrumentCatalogMode) return;
-            if (sender is not FrameworkElement target) return;
+            if (_viewModel.IsInstrumentCatalogMode)
+                return;
+            if (sender is not FrameworkElement target)
+                return;
+
             var menu = Views.CoinInfoContextMenu.Create(target, pair =>
             {
                 _viewModel.IsSearchDropdownOpen = false;
                 _viewModel.IsComparisonDropdownOpen = false;
                 new Windows.CoinInfoWindow(pair, App.CoinInfoProvider) { Owner = this }.Show();
             }, OpenOrderBook);
-            if (menu is null) return;
-            if (_pairContextMenu is not null) _pairContextMenu.IsOpen = false;
+
+            if (menu is null)
+                return;
+            if (_pairContextMenu is not null)
+                _pairContextMenu.IsOpen = false;
+
             _pairContextMenu = menu;
             menu.Closed += (_, _) =>
             {
-                if (ReferenceEquals(_pairContextMenu, menu)) _pairContextMenu = null;
+                if (ReferenceEquals(_pairContextMenu, menu))
+                    _pairContextMenu = null;
                 if (!txtSymbolSearch.IsKeyboardFocusWithin && !lstSearchResults.IsKeyboardFocusWithin)
                     _viewModel.IsSearchDropdownOpen = false;
                 if (!txtComparisonSearch.IsKeyboardFocusWithin)
@@ -414,10 +458,13 @@ namespace BotView
         /// <summary>Opens one book per venue/pair/network and routes account windows through MainWindow's registry.</summary>
         private async void OpenOrderBook(string symbol, TradingMarket market)
         {
-            if (_viewModel.IsInstrumentCatalogMode) return;
+            if (_viewModel.IsInstrumentCatalogMode)
+                return;
+
             _viewModel.IsSearchDropdownOpen = false;
             _viewModel.IsComparisonDropdownOpen = false;
             var environment = TradingEnvironment.Production;
+
             try
             {
                 var settings = App.TradingAccounts.Load();
@@ -425,7 +472,9 @@ namespace BotView
                 environment = active?.Environment ?? environment;
             }
             catch (Exception) { }
+
             var exchange = _viewModel.SelectedExchange;
+
             if (market == TradingMarket.UsdtFutures)
             {
                 try
@@ -442,10 +491,12 @@ namespace BotView
                     if (contracts.Count == 0)
                     {
                         MessageBox.Show(this, "No active USDT contracts are available for this pair on the selected network.");
+
                         return;
                     }
 
                     var selection = new Windows.ContractSelectionWindow(contracts) { Owner = this };
+
                     if (selection.ShowDialog() != true)
                     {
                         return;
@@ -456,19 +507,26 @@ namespace BotView
                 catch (Exception)
                 {
                     MessageBox.Show(this, "Could not load the futures catalog. Check the exchange and network.");
+
                     return;
                 }
             }
 
             var key = (Exchange: exchange, Symbol: symbol, Environment: environment, Market: market);
+
             if (_orderBooks.TryGetValue(key, out var existing))
             {
-                if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+                if (existing.WindowState == WindowState.Minimized)
+                    existing.WindowState = WindowState.Normal;
+
                 existing.Activate();
+
                 return;
             }
+
             var window = new Windows.OrderBookWindow(key.Exchange, symbol, App.OrderBookService, App.TradingSessions, environment, market,
-                (profile, instrument) => (_ordersWindows ??= new(this, App.TradingSessions)).Show(profile, instrument)) { Owner = this };
+                (profile, instrument) => (_ordersWindows ??= new(this, App.TradingSessions)).Show(profile, instrument))
+            { Owner = this };
             _orderBooks.Add(key, window);
             window.Closed += (_, _) =>
             {
@@ -499,8 +557,11 @@ namespace BotView
         /// <summary>Selects the clicked comparison row from sender and consumes the pointer event e.</summary>
         private void ComparisonResults_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (sender is not ListBox listBox) return;
+            if (sender is not ListBox listBox)
+                return;
+
             var item = ItemsControl.ContainerFromElement(listBox, e.OriginalSource as DependencyObject) as ListBoxItem;
+
             if (item?.DataContext is string symbol)
             {
                 _viewModel.SelectComparisonResultCommand.Execute(symbol);
@@ -512,8 +573,11 @@ namespace BotView
         {
             void Apply()
             {
-                if (version != _viewModel.CurrentSeriesVersion || !ReferenceEquals(series, _viewModel.CurrentSeries)) return;
+                if (version != _viewModel.CurrentSeriesVersion || !ReferenceEquals(series, _viewModel.CurrentSeries))
+                    return;
+
                 chartView.SetSeries(series, timeframe);
+
                 if (useLiveLayout)
                 {
                     chartView.ResetTimeScaleToTimeframe();
@@ -610,8 +674,11 @@ namespace BotView
             try
             {
                 _ordersWindows?.CloseAll();
+
                 foreach (var window in _orderBooks.Values.ToArray()) window.Close();
+
                 foreach (var window in _quikBooks.Values.ToArray()) window.Close();
+
                 Task.WhenAll(_orderBookCleanup).GetAwaiter().GetResult();
                 _renderTimeUpdateTimer.Stop();
                 _quoteUpdateTimer.Stop();

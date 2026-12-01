@@ -18,11 +18,14 @@ public sealed class TradingAccountStore : ITradingAccountStore, ITradingProfileN
     {
         lock (_sync)
         {
-            if (!File.Exists(_path)) return new([], new Dictionary<string, Guid>());
+            if (!File.Exists(_path))
+                return new([], new Dictionary<string, Guid>());
+
             var document = JsonSerializer.Deserialize<Document>(File.ReadAllText(_path))
                 ?? throw new InvalidDataException("Invalid account document.");
 
-            if (document.Version is not (1 or 2)) throw new InvalidDataException("Unsupported account document version.");
+            if (document.Version is not (1 or 2))
+                throw new InvalidDataException("Unsupported account document version.");
 
             return Validate(new(document.Profiles, document.ActiveProfiles)); // Validate() does not change the document
         }
@@ -35,6 +38,7 @@ public sealed class TradingAccountStore : ITradingAccountStore, ITradingProfileN
         {
             Validate(settings);
             string tmpFile = null!;
+
             try
             {
                 var directory = Path.GetDirectoryName(Path.GetFullPath(_path))!;
@@ -56,6 +60,7 @@ public sealed class TradingAccountStore : ITradingAccountStore, ITradingProfileN
             }
             finally { if (File.Exists(tmpFile)) File.Delete(tmpFile); }
         }
+
         Changed?.Invoke();
     }
 
@@ -80,6 +85,7 @@ public sealed class TradingAccountStore : ITradingAccountStore, ITradingProfileN
             if (profile.Exchange == "quik")
             {
                 var quik = profile.Quik;
+
                 if (profile.Market is not (TradingMarket.MoexShares or TradingMarket.MoexFutures) || quik is null ||
                     string.IsNullOrWhiteSpace(quik.Host) || quik.Port is < 1 or > 65534 ||
                     string.IsNullOrWhiteSpace(quik.FirmId) || string.IsNullOrWhiteSpace(quik.TradeAccount) ||

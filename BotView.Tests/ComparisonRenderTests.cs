@@ -37,11 +37,14 @@ public sealed class ComparisonRenderTests
                 controller.SetComparison(secondary, "ETH/USDT");
                 var renderer = new ChartRenderer();
                 var visual = new DrawingVisual();
+
                 using (var drawing = visual.RenderOpen()) renderer.Render(drawing, controller.PrepareRenderFrame());
+
                 var bitmap = new RenderTargetBitmap(800, 500, 96, 96, PixelFormats.Pbgra32);
                 bitmap.Render(visual);
                 var pixels = new byte[800 * 500 * 4];
                 bitmap.CopyPixels(pixels, 800 * 4, 0);
+
                 for (int i = 0; i < pixels.Length; i += 4)
                 {
                     if (pixels[i] > pixels[i + 2] + 25 && pixels[i] > pixels[i + 1] + 20)
@@ -52,6 +55,7 @@ public sealed class ComparisonRenderTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+
         Assert.True(thread.Join(TimeSpan.FromSeconds(5)), "WPF rendering did not finish.");
         Assert.Null(error);
         Assert.True(purplePixels > 20, "The comparison line was not painted.");
@@ -63,6 +67,7 @@ public sealed class ComparisonRenderTests
         var series = new CandleSeries();
         series.LoadInitial(closes.Select((close, index) =>
             new Candle { Timestamp = (index + 1) * 60_000, Open = close, High = close, Low = close, Close = close, Volume = 1 }));
+
         return series;
     }
 }

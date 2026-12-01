@@ -14,12 +14,14 @@ namespace BotView.Services.Diagnostics
         public string GetFormattedMetrics()
         {
             var performanceMetrics = _exchangeService.GetPerformanceMetrics();
+
             return performanceMetrics.GetFormattedSummary();
         }
 
         public string ExportMetricsToCSV()
         {
             var performanceMetrics = _exchangeService.GetPerformanceMetrics();
+
             return performanceMetrics.ExportMetricsToCSV();
         }
 

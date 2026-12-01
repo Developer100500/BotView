@@ -57,6 +57,7 @@ internal static class CcxtTradingMapper
 
         // Binance REST uses positionSide; private WebSocket order updates use ps.
         var positionSide = Text(order.info, "positionSide") ?? Text(order.info, "ps");
+
         if (positionSide is not null)
         {
             if (positionSide.Equals("LONG", StringComparison.OrdinalIgnoreCase))
@@ -73,6 +74,7 @@ internal static class CcxtTradingMapper
         }
 
         var index = Text(order.info, "positionIdx");
+
         if (index is not null)
         {
             return index switch
@@ -123,6 +125,7 @@ internal static class CcxtTradingMapper
     private static ExecutionSnapshot MapExecution(ccxt.Trade trade, InstrumentKey key)
     {
         Money? fee = null;
+
         if (trade.fee is { } commission
             && commission.currency is not null
             && Number(commission.cost) is decimal cost)
@@ -185,6 +188,7 @@ internal static class CcxtTradingMapper
         }
 
         var text = value.ToString("R", CultureInfo.InvariantCulture);
+
         return decimal.Parse(text, CultureInfo.InvariantCulture);
     }
 
@@ -196,12 +200,14 @@ internal static class CcxtTradingMapper
     internal static AccountSnapshot Balance(ccxt.Balances balance, TradingAccountContext account)
     {
         var snapshot = MapBalance(balance, account);
+
         if (account.Market == TradingMarket.CryptoSpot)
         {
             return snapshot;
         }
 
         var available = Number(balance.free.GetValueOrDefault("USDT"));
+
         return snapshot with
         {
             Margins = [new MarginSnapshot("USDT", AvailableFunds: available)]

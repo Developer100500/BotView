@@ -33,6 +33,7 @@ public sealed class OrderBookInteractionTests
         await fixture.Book.ClickLevelAsync(row);
 
         var request = Assert.Single(fixture.Sent);
+
         Assert.Equal(side == OrderBookSide.Bid ? OrderSide.Buy : OrderSide.Sell, request.Side);
         Assert.Equal(101.25m, request.Price);
         Assert.Equal(2, request.Quantity);
@@ -58,6 +59,7 @@ public sealed class OrderBookInteractionTests
         await fixture.Book.ClickLevelAsync(Row(80.1m, OrderBookSide.Bid));
 
         var request = Assert.Single(fixture.Sent);
+
         Assert.Equal(80.1m, request.Price);
         Assert.Equal(.624m, request.Quantity);
         Assert.Equal("50", fixture.Book.AmountText);
@@ -69,11 +71,14 @@ public sealed class OrderBookInteractionTests
     {
         await using var fixture = new Fixture();
         await fixture.ReadyAsync();
+
         Assert.False(fixture.Book.MouseTrading);
         await fixture.Book.ClickLevelAsync(Row(95, OrderBookSide.Bid));
+
         Assert.Equal("95", fixture.Book.PriceText);
         fixture.Book.MouseTrading = true;
         await fixture.Book.ClickLevelAsync(Row(100, OrderBookSide.Spread));
+
         Assert.Equal("100", fixture.Book.PriceText);
         Assert.Empty(fixture.Sent);
     }
@@ -89,11 +94,13 @@ public sealed class OrderBookInteractionTests
             .Returns((LimitOrderRequest request, CancellationToken _) =>
             {
                 fixture.Sent.Add(request);
+
                 return response.Task;
             });
         fixture.Book.MouseTrading = true;
         var sending = fixture.Book.ClickLevelAsync(Row(90, OrderBookSide.Bid));
         await fixture.Book.ClickLevelAsync(Row(110, OrderBookSide.Ask));
+
         Assert.Equal("90", fixture.Book.PriceText);
         fixture.Book.PriceText = "999";
         fixture.Book.AmountText = "999";
@@ -101,6 +108,7 @@ public sealed class OrderBookInteractionTests
         response.SetResult(fixture.Order());
         await sending;
         await fixture.Book.ClickLevelAsync(Row(110, OrderBookSide.Ask), clickCount: 2);
+
         Assert.Single(fixture.Sent);
         Assert.Equal(90, fixture.Sent[0].Price);
         Assert.Equal(1, fixture.Sent[0].Quantity);
@@ -112,6 +120,7 @@ public sealed class OrderBookInteractionTests
     {
         await using var fixture = new Fixture();
         await fixture.ReadyAsync();
+
         Assert.True(fixture.Book.CanTrade);
         var revision = fixture.Manager.Revision;
 
@@ -192,19 +201,30 @@ public sealed class OrderBookInteractionTests
         await using var fixture = new Fixture();
         await fixture.ReadyAsync();
         fixture.Book.MouseTrading = true;
-        if (failure == "stale") fixture.Update = fixture.Update with { Snapshot = fixture.Update.Snapshot! with { ReceivedAt = DateTimeOffset.UtcNow.AddSeconds(-30) } };
-        if (failure == "reconnecting") fixture.Update = fixture.Update with { Connection = OrderBookConnection.Reconnecting };
-        if (failure == "missing") fixture.Update = fixture.Update with { Snapshot = null };
-        if (failure == "quantity") fixture.Book.AmountText = "0";
-        if (failure == "account") fixture.Keys.Delete(fixture.Profile.Id);
+
+        if (failure == "stale")
+            fixture.Update = fixture.Update with { Snapshot = fixture.Update.Snapshot! with { ReceivedAt = DateTimeOffset.UtcNow.AddSeconds(-30) } };
+        if (failure == "reconnecting")
+            fixture.Update = fixture.Update with { Connection = OrderBookConnection.Reconnecting };
+        if (failure == "missing")
+            fixture.Update = fixture.Update with { Snapshot = null };
+        if (failure == "quantity")
+            fixture.Book.AmountText = "0";
+        if (failure == "account")
+            fixture.Keys.Delete(fixture.Profile.Id);
 
         await fixture.Book.ClickLevelAsync(Row(90, OrderBookSide.Bid));
 
         Assert.Empty(fixture.Sent);
         Assert.NotEmpty(fixture.Book.TradeStatus);
-        if (failure == "stale") Assert.Contains("no order-book update for 30.", fixture.Book.TradeStatus);
-        if (failure == "reconnecting") Assert.Contains("feed is Reconnecting", fixture.Book.TradeStatus);
-        if (failure == "missing") Assert.Contains("depth snapshot", fixture.Book.TradeStatus);
+
+        if (failure == "stale")
+            Assert.Contains("no order-book update for 30.", fixture.Book.TradeStatus);
+        if (failure == "reconnecting")
+            Assert.Contains("feed is Reconnecting", fixture.Book.TradeStatus);
+        if (failure == "missing")
+            Assert.Contains("depth snapshot", fixture.Book.TradeStatus);
+
         Assert.True(fixture.Book.MouseTrading);
     }
 
@@ -218,6 +238,7 @@ public sealed class OrderBookInteractionTests
         fixture.Update = fixture.Update with { Snapshot = fixture.Update.Snapshot! with { ReceivedAt = DateTimeOffset.UtcNow.AddSeconds(-30) } };
         fixture.Book.Refresh();
         await fixture.Book.ClickLevelAsync(Row(90, OrderBookSide.Bid));
+
         Assert.Empty(fixture.Sent);
         Assert.Contains("no order-book update", fixture.Book.TradeStatus);
 
@@ -236,20 +257,28 @@ public sealed class OrderBookInteractionTests
         await fixture.ReadyAsync();
         fixture.Book.MouseTrading = true;
         fixture.Book.SelectedAccount = null;
+
         Assert.True(fixture.Book.MouseTrading);
         fixture.Book.SelectedAccount = fixture.Profile;
         await fixture.ReadyAsync();
+
         Assert.True(fixture.Book.MouseTrading);
+
         using (var keys = new AccountCredentials("replacement", "fake")) fixture.Keys.Write(fixture.Profile.Id, keys);
+
         fixture.Book.Refresh();
         await fixture.ReadyAsync();
+
         Assert.True(fixture.Book.MouseTrading);
         fixture.Book.SelectedOrderType = OrderType.Market;
+
         Assert.False(fixture.Book.MouseTrading);
         Assert.False(fixture.Book.CanSelectMouseTrading);
         fixture.Book.MouseTrading = true;
+
         Assert.False(fixture.Book.MouseTrading);
         fixture.Book.SelectedOrderType = OrderType.Limit;
+
         Assert.False(fixture.Book.MouseTrading);
     }
 
@@ -271,9 +300,11 @@ public sealed class OrderBookInteractionTests
         await UntilAsync(() =>
         {
             orders.Refresh();
+
             return orders.Orders.Count == 1 && orders.Executions.Count == 1;
         });
         orders.SelectedOrder = orders.Orders[0];
+
         Assert.True(orders.CancelSelectedCommand.CanExecute(null));
         Assert.Equal(fixture.Profile.Id, orders.Profile.Id);
         orders.ConfirmCancelAllAsync = batch =>
@@ -281,6 +312,7 @@ public sealed class OrderBookInteractionTests
             Assert.Single(batch.Orders);
             Assert.Equal(fixture.Profile.Environment, batch.Account.Environment);
             open.Add(fixture.Order() with { Reference = new(fixture.Key, "new") });
+
             return Task.FromResult(true);
         };
 
@@ -299,13 +331,23 @@ public sealed class OrderBookInteractionTests
         await using var fixture = new Fixture();
         using var orders = new AccountOrdersViewModel(fixture.Manager, fixture.Profile, fixture.Key);
         await orders.BindAsync();
+
         Assert.True(orders.CancelAllCommand.CanExecute(null));
+
         using (var keys = new AccountCredentials("replacement", "fake")) fixture.Keys.Write(fixture.Profile.Id, keys);
+
         orders.Refresh();
-        await UntilAsync(() => { orders.Refresh(); return orders.CancelAllCommand.CanExecute(null); });
+        await UntilAsync(() =>
+        {
+            orders.Refresh();
+
+            return orders.CancelAllCommand.CanExecute(null);
+        });
+
         Assert.Equal(2, fixture.Connections);
         fixture.Store.Save(new([], new Dictionary<string, Guid>()));
         orders.Refresh();
+
         Assert.Empty(orders.Orders);
         Assert.False(orders.CancelAllCommand.CanExecute(null));
         Assert.Contains("original account", orders.ConnectionStatus);
@@ -320,7 +362,8 @@ public sealed class OrderBookInteractionTests
             var subscription = new Mock<IOrderBookSubscription>();
             subscription.SetupGet(s => s.Current).Returns(new OrderBookUpdate(Book(), OrderBookConnection.Live, "Connected"));
             var feed = new Mock<IOrderBookService>();
-            feed.Setup(s => s.SubscribeAsync("binance", "BTC/USDT", It.IsAny<CancellationToken>())).ReturnsAsync(subscription.Object);
+            feed.Setup(s => s.SubscribeAsync("binance", "BTC/USDT", TradingEnvironment.Production, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(subscription.Object);
             var window = new OrderBookWindow("binance", "BTC/USDT", feed.Object);
             var vm = (OrderBookViewModel)window.DataContext;
             vm.StartAsync().GetAwaiter().GetResult();
@@ -331,15 +374,19 @@ public sealed class OrderBookInteractionTests
             content.UpdateLayout();
             var ladder = (OrderBookLadderControl)window.FindName("Ladder");
             var actions = (FrameworkElement)window.FindName("TradeActions");
+
             Assert.True(actions.TransformToAncestor(content).Transform(new Point(0, actions.ActualHeight)).Y <= 440);
             var bitmap = new RenderTargetBitmap(320, 440, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(content);
+
             Assert.True(ladder.ActualHeight >= 4 * OrderBookLadderControl.RowHeight);
             var price = vm.GetRows((int)(ladder.ActualHeight / OrderBookLadderControl.RowHeight))[0].Price;
+
             foreach (var column in new[] { .17, .51, .84 })
             {
                 vm.PriceText = "";
                 ladder.ClickAtAsync(new Point(ladder.ActualWidth * column, 5), 1).GetAwaiter().GetResult();
+
                 Assert.Equal(price.ToString(System.Globalization.CultureInfo.InvariantCulture), vm.PriceText);
             }
 
@@ -348,10 +395,12 @@ public sealed class OrderBookInteractionTests
             Assert.Null(FindVisual<DataGrid>(content));
             ((Expander)window.FindName("DepthSettings")).IsExpanded = true;
             content.UpdateLayout();
+
             Assert.True(ladder.ActualHeight >= 4 * OrderBookLadderControl.RowHeight);
             Assert.True(actions.TransformToAncestor(content).Transform(new Point(0, actions.ActualHeight)).Y <= 440);
             ((Expander)window.FindName("DepthSettings")).IsExpanded = false;
             content.UpdateLayout();
+
             if (Environment.GetEnvironmentVariable("BOTVIEW_COMPACT_PREVIEW") is { Length: > 0 } path)
             {
                 using var output = File.Create(path);
@@ -376,9 +425,11 @@ public sealed class OrderBookInteractionTests
             owner.Show();
             var registry = new AccountOrdersWindowRegistry(owner, fixture.Manager);
             var first = registry.Show(fixture.Profile, fixture.Key);
+
             Assert.Same(first, registry.Show(fixture.Profile, fixture.Key));
             var otherPair = registry.Show(fixture.Profile, fixture.Key with { SecurityId = "ETH/USDT" });
             var otherAccount = registry.Show(fixture.Profile with { Id = Guid.NewGuid() }, fixture.Key);
+
             Assert.NotSame(first, otherPair);
             Assert.NotSame(first, otherAccount);
             Assert.Same(owner, first.Owner);
@@ -387,7 +438,9 @@ public sealed class OrderBookInteractionTests
             content.Measure(new Size(700, 320));
             content.Arrange(new Rect(0, 0, 700, 320));
             content.UpdateLayout();
+
             Assert.True(((DataGrid)first.FindName("OrdersTable")).ActualHeight > 100);
+
             if (Environment.GetEnvironmentVariable("BOTVIEW_ORDERS_PREVIEW") is { Length: > 0 } path)
             {
                 var bitmap = new RenderTargetBitmap(700, 320, 96, 96, PixelFormats.Pbgra32);
@@ -397,8 +450,10 @@ public sealed class OrderBookInteractionTests
                 encoder.Frames.Add(BitmapFrame.Create(bitmap));
                 encoder.Save(output);
             }
+
             Assert.True(first.IsVisible);
             registry.CloseAll();
+
             Assert.False(first.IsVisible);
             Assert.False(otherPair.IsVisible);
             Assert.False(otherAccount.IsVisible);
@@ -418,6 +473,7 @@ public sealed class OrderBookInteractionTests
     private static async Task UntilAsync(Func<bool> condition)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
         while (!condition()) await Task.Delay(5, deadline.Token);
     }
 
@@ -427,8 +483,11 @@ public sealed class OrderBookInteractionTests
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
         {
             var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is T match) return match;
-            if (FindVisual<T>(child) is { } nested) return nested;
+
+            if (child is T match)
+                return match;
+            if (FindVisual<T>(child) is { } nested)
+                return nested;
         }
 
         return null;
@@ -445,8 +504,11 @@ public sealed class OrderBookInteractionTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+
         Assert.True(thread.Join(TimeSpan.FromSeconds(15)));
-        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+
+        if (failure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     private sealed class ProfileStore : ITradingAccountStore, ITradingProfileNotifications
@@ -485,12 +547,14 @@ public sealed class OrderBookInteractionTests
                 futures ? TradingMarket.UsdtFutures : TradingMarket.CryptoSpot);
             Key = new("binance", futures ? "futures" : "spot", "", futures ? "BTC/USDT:USDT" : "BTC/USDT");
             Store.Settings = new([Profile], new Dictionary<string, Guid> { ["binance"] = Profile.Id });
+
             using (var credentials = new AccountCredentials("fake", "fake")) Keys.Write(Profile.Id, credentials);
+
             var account = new TradingAccountContext(Profile.Id.ToString(), "Fake", "binance", Profile.Environment, Profile.Market);
             Adapter.SetupGet(s => s.Account).Returns(account);
             Adapter.SetupGet(s => s.CanExecuteTrades).Returns(true);
             Adapter.Setup(s => s.FetchInstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((InstrumentKey key, CancellationToken _) => new Instrument(key, key.SecurityId, "Fake",
+                .ReturnsAsync((InstrumentKey key, CancellationToken _) => new TradingInstrument(key, key.SecurityId, "Fake",
                     QuantityUnit: futures ? QuantityUnit.Contracts : QuantityUnit.BaseAsset,
                     PriceQuotation: PriceQuotation.CurrencyPerUnit, ContractSize: 1));
             Adapter.Setup(s => s.FetchBalanceAsync(It.IsAny<CancellationToken>()))
@@ -505,10 +569,16 @@ public sealed class OrderBookInteractionTests
                 .ReturnsAsync((LimitOrderRequest request, CancellationToken _) =>
                 {
                     Sent.Add(request);
+
                     return Order();
                 });
             Adapter.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
-            Manager = new(Store, Keys, (_, _) => { Interlocked.Increment(ref Connections); return Adapter.Object; });
+            Manager = new(Store, Keys, (_, _) =>
+            {
+                Interlocked.Increment(ref Connections);
+
+                return Adapter.Object;
+            });
             Update = new(OrderBookInteractionTests.Book(), OrderBookConnection.Live, "Connected");
             var subscription = new Mock<IOrderBookSubscription>();
             subscription.SetupGet(s => s.Current).Returns(() => Update);

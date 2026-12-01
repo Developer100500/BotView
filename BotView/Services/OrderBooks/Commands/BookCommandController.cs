@@ -28,7 +28,9 @@ public sealed class BookCommandController
     public InstrumentKey Instrument { get; }
     public InstrumentCommandSettings Settings { get; private set; }
     public CommandInvocationResult? LastResult { get; private set; }
+
     public string? ActiveMode => _mode?.Label;
+
     public event Action? Changed;
     public event Action? SettingsRequested;
 
@@ -59,15 +61,21 @@ public sealed class BookCommandController
         {
             var active = _mode is not null;
             Reset();
+
             return active;
         }
 
         var binding = _store.Load().Bindings.SingleOrDefault(b => b.Enabled && b.Key == key && key != Key.None);
-        if (binding is null) return false;
+
+        if (binding is null)
+            return false;
 
         var command = BookCommandCatalog.All.Single(d => d.Id == binding.Command);
-        if (command.FuturesOnly && Instrument.Market != "futures") return true;
-        if (repeat) return true;
+
+        if (command.FuturesOnly && Instrument.Market != "futures")
+            return true;
+        if (repeat)
+            return true;
 
         if (command.Id == BookCommand.InstrumentSettings)
         {
@@ -91,7 +99,10 @@ public sealed class BookCommandController
         {
             var toggleOff = _mode?.Id == command.Id;
             Reset();
-            if (!toggleOff) _mode = command;
+
+            if (!toggleOff)
+                _mode = command;
+
             Changed?.Invoke();
         }
 
@@ -102,33 +113,45 @@ public sealed class BookCommandController
     public void KeyUp(Key key)
     {
         var binding = _mode is null ? null : _store.Load().Bindings.Single(b => b.Command == _mode.Id);
-        if (binding?.Key == key && _mode!.Gesture is CommandGesture.HoldClick or CommandGesture.HoldWheel) Reset();
+
+        if (binding?.Key == key && _mode!.Gesture is CommandGesture.HoldClick or CommandGesture.HoldWheel)
+            Reset();
     }
 
     /// <summary>Consumes all clicks during a mode; a missing row or double click never reaches mouse trading.</summary>
     public bool Click(decimal? price, MouseButton button, int clickCount = 1)
     {
-        if (_mode is null) return false;
-        if (price is null || clickCount != 1 || _mode.Gesture == CommandGesture.HoldWheel) return true;
+        if (_mode is null)
+            return false;
+        if (price is null || clickCount != 1 || _mode.Gesture == CommandGesture.HoldWheel)
+            return true;
 
         var command = _mode;
+
         if (command.Gesture == CommandGesture.TwoPrices && _rulerStart is null)
         {
             _rulerStart = price;
             Changed?.Invoke();
+
             return true;
         }
 
         Invoke(command.Id, _rulerStart ?? price, _rulerStart is null ? null : price, button);
-        if (command.Gesture is CommandGesture.ClickOnce or CommandGesture.TwoPrices) Reset();
+
+        if (command.Gesture is CommandGesture.ClickOnce or CommandGesture.TwoPrices)
+            Reset();
+
         return true;
     }
 
     /// <summary>Intercepts wheel input for any active mode; only wheel modes issue a stub invocation.</summary>
     public bool Wheel(int delta)
     {
-        if (_mode is null) return false;
-        if (_mode.Gesture == CommandGesture.HoldWheel && delta != 0) Invoke(_mode.Id, wheel: delta);
+        if (_mode is null)
+            return false;
+        if (_mode.Gesture == CommandGesture.HoldWheel && delta != 0)
+            Invoke(_mode.Id, wheel: delta);
+
         return true;
     }
 

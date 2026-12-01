@@ -6,8 +6,11 @@ namespace BotView.Services.Integrations.Quik;
 internal interface IQuikOrderBookSource : IAsyncDisposable
 {
     event Action<OrderBookSnapshot>? BookChanged;
+
     Task<bool> ConnectedAsync(CancellationToken ct);
+
     Task<OrderBookSnapshot> BookAsync(InstrumentKey key, CancellationToken ct);
+
     Task ReleaseBookAsync(InstrumentKey key);
 }
 
@@ -40,7 +43,7 @@ public sealed class QuikOrderBookService : IOrderBookService
         throw new NotSupportedException("QUIK subscriptions require the full InstrumentKey.");
 
     /// <summary>Starts asynchronous reading without blocking window creation.</summary>
-    public Task<IOrderBookSubscription> SubscribeAsync(string connection, Instrument instrument, TradingEnvironment environment,
+    public Task<IOrderBookSubscription> SubscribeAsync(string connection, TradingInstrument instrument, TradingEnvironment environment,
         TradingMarket market, CancellationToken ct = default)
     {
         if (instrument.Key.Venue != "MOEX" || instrument.Key.Board is not ("TQBR" or "SPBFUT"))
@@ -49,7 +52,9 @@ public sealed class QuikOrderBookService : IOrderBookService
             throw new ArgumentException("The depth request belongs to a different terminal connection.");
         if (market != (instrument.Key.Board == "SPBFUT" ? TradingMarket.MoexFutures : TradingMarket.MoexShares))
             throw new ArgumentException("The depth market does not match its listing.");
+
         ct.ThrowIfCancellationRequested();
+
         return Task.FromResult<IOrderBookSubscription>(new Subscription(_factory(), instrument.Key, _pollInterval, ct));
     }
 
@@ -65,6 +70,7 @@ public sealed class QuikOrderBookService : IOrderBookService
         private bool _connected;
         private int _disposed;
         private readonly TimeSpan _pollInterval;
+
         public OrderBookUpdate Current { get { lock (_sync) return _current; } }
 
         /// <summary>Owns callback registration and a bounded heartbeat, independent of the UI timer.</summary>
@@ -81,10 +87,14 @@ public sealed class QuikOrderBookService : IOrderBookService
         /// <summary>Publishes detached live events without permitting a slower snapshot to replace them.</summary>
         private void OnBook(OrderBookSnapshot snapshot)
         {
-            if (snapshot.Market.Instrument?.Key != _key) return;
+            if (snapshot.Market.Instrument?.Key != _key)
+                return;
+
             lock (_sync)
             {
-                if (!_connected || _stop.IsCancellationRequested) return;
+                if (!_connected || _stop.IsCancellationRequested)
+                    return;
+
                 _version++;
                 _current = new(snapshot, OrderBookConnection.Live, "QUIK · только чтение");
             }
@@ -99,12 +109,21 @@ public sealed class QuikOrderBookService : IOrderBookService
                 {
                     if (!await _client.ConnectedAsync(_stop.Token).ConfigureAwait(false))
                         throw new InvalidOperationException("QUIK не подключён к брокеру.");
+
                     long version;
-                    lock (_sync) { _connected = true; version = _version; }
-                    var snapshot = await _client.BookAsync(_key, _stop.Token).ConfigureAwait(false);
+
                     lock (_sync)
                     {
-                        if (version == _version) _current = new(snapshot, OrderBookConnection.Live, "QUIK · только чтение");
+                        _connected = true;
+                        version = _version;
+                    }
+
+                    var snapshot = await _client.BookAsync(_key, _stop.Token).ConfigureAwait(false);
+
+                    lock (_sync)
+                    {
+                        if (version == _version)
+                            _current = new(snapshot, OrderBookConnection.Live, "QUIK · только чтение");
                     }
                 }
                 catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
@@ -124,6 +143,7 @@ public sealed class QuikOrderBookService : IOrderBookService
                         _current = new(_current.Snapshot, OrderBookConnection.Reconnecting, $"QUIK: {ex.Message}");
                     }
                 }
+
                 try { await Task.Delay(_pollInterval, _stop.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
@@ -132,13 +152,17 @@ public sealed class QuikOrderBookService : IOrderBookService
         /// <summary>Ends callbacks and reading before releasing the shared connection lease.</summary>
         public async ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
             _client.BookChanged -= OnBook;
             await _stop.CancelAsync();
             await _worker.ConfigureAwait(false);
             await _client.ReleaseBookAsync(_key).ConfigureAwait(false);
             await _client.DisposeAsync().ConfigureAwait(false);
+
             lock (_sync) _current = new(_current.Snapshot, OrderBookConnection.Closed, "QUIK: закрыто");
+
             _stop.Dispose();
         }
     }

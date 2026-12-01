@@ -22,7 +22,7 @@ namespace BotView.Exceptions
         /// </summary>
         /// <param name="message">Error message</param>
         /// <param name="errorType">Type of conversion error</param>
-        public DataConversionException(string message, DataConversionErrorType errorType) 
+        public DataConversionException(string message, DataConversionErrorType errorType)
             : base(message)
         {
             ErrorType = errorType;
@@ -34,7 +34,7 @@ namespace BotView.Exceptions
         /// <param name="message">Error message</param>
         /// <param name="errorType">Type of conversion error</param>
         /// <param name="candleIndex">Index of the problematic candle</param>
-        public DataConversionException(string message, DataConversionErrorType errorType, int candleIndex) 
+        public DataConversionException(string message, DataConversionErrorType errorType, int candleIndex)
             : base(message)
         {
             ErrorType = errorType;
@@ -47,7 +47,7 @@ namespace BotView.Exceptions
         /// <param name="message">Error message</param>
         /// <param name="errorType">Type of conversion error</param>
         /// <param name="innerException">Inner exception that caused this error</param>
-        public DataConversionException(string message, DataConversionErrorType errorType, Exception innerException) 
+        public DataConversionException(string message, DataConversionErrorType errorType, Exception innerException)
             : base(message, innerException)
         {
             ErrorType = errorType;
@@ -60,7 +60,7 @@ namespace BotView.Exceptions
         /// <param name="errorType">Type of conversion error</param>
         /// <param name="candleIndex">Index of the problematic candle</param>
         /// <param name="innerException">Inner exception that caused this error</param>
-        public DataConversionException(string message, DataConversionErrorType errorType, int candleIndex, Exception innerException) 
+        public DataConversionException(string message, DataConversionErrorType errorType, int candleIndex, Exception innerException)
             : base(message, innerException)
         {
             ErrorType = errorType;

@@ -23,6 +23,7 @@ public sealed class WindowsCredentialStoreTests
             }
 
             using ICredentialStore reader = new WindowsCredentialStore();
+
             Assert.True(reader.Contains(profileId));
 
             using (var copy = reader.Read(profileId))
@@ -33,6 +34,7 @@ public sealed class WindowsCredentialStoreTests
             }
 
             using var anotherCopy = reader.Read(profileId);
+
             Assert.NotNull(anotherCopy);
             Assert.Equal("fake-secret-секрет\0🔒", anotherCopy.Secret);
         }
@@ -61,6 +63,7 @@ public sealed class WindowsCredentialStoreTests
             using var oldCopy = store.Read(firstId);
 
             store.Write(firstId, replacement);
+
             using (var updated = store.Read(firstId))
             {
                 Assert.NotNull(updated);
@@ -71,10 +74,12 @@ public sealed class WindowsCredentialStoreTests
             Assert.Equal(original.Secret, oldCopy!.Secret);
             store.Delete(firstId);
             store.Delete(firstId);
+
             Assert.Null(store.Read(firstId));
             Assert.False(store.Contains(firstId));
 
             using var unaffected = store.Read(secondId);
+
             Assert.Equal(original.Secret, unaffected!.Secret);
             Assert.Equal(new[] { firstId, secondId, firstId, firstId, firstId }, changes);
         }
@@ -101,10 +106,12 @@ public sealed class WindowsCredentialStoreTests
 
             using var oversized = new AccountCredentials("fake-key", new string('я', 2560));
             var error = Assert.Throws<ArgumentException>(() => store.Write(profileId, oversized));
+
             Assert.DoesNotContain(oversized.ApiKey, error.Message);
             Assert.False(notified);
 
             using var retained = store.Read(profileId);
+
             Assert.Equal(original.Secret, retained!.Secret);
         }
         finally
@@ -122,6 +129,7 @@ public sealed class WindowsCredentialStoreTests
 
         var profileId = Guid.NewGuid();
         using var credentials = new AccountCredentials("fake-key", "fake-secret");
+
         Assert.Throws<ObjectDisposedException>(() => store.Contains(profileId));
         Assert.Throws<ObjectDisposedException>(() => store.Read(profileId));
         Assert.Throws<ObjectDisposedException>(() => store.Write(profileId, credentials));

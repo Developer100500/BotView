@@ -11,6 +11,7 @@ public static class MorningMovementCalculator
         ArgumentNullException.ThrowIfNull(quote);
 
         var quoteTime = TimeZoneInfo.ConvertTime(quote.AsOf, NewYorkTimeZone);
+
         if (quote.LastPrice <= 0 || quoteTime.TimeOfDay < new TimeSpan(9, 30, 0) ||
             quoteTime.TimeOfDay >= new TimeSpan(18, 0, 0))
             return null;
@@ -18,6 +19,7 @@ public static class MorningMovementCalculator
         foreach (var bar in quote.Bars)
         {
             var barTime = TimeZoneInfo.ConvertTime(bar.Start, NewYorkTimeZone);
+
             if (barTime.Date == quoteTime.Date && barTime.TimeOfDay == new TimeSpan(9, 30, 0) &&
                 bar.Open > 0 && bar.Start <= quote.AsOf)
                 return new PriceMovement(bar.Open, quote.LastPrice, quote.AsOf);

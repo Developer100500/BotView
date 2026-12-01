@@ -47,13 +47,13 @@ namespace BotView.Services.Diagnostics
                 // Record response time
                 if (!_apiResponseTimes.ContainsKey(key))
                     _apiResponseTimes[key] = new List<TimeSpan>();
-                
+
                 _apiResponseTimes[key].Add(duration);
 
                 // Record request count
                 if (!_apiRequestCounts.ContainsKey(key))
                     _apiRequestCounts[key] = 0;
-                
+
                 _apiRequestCounts[key]++;
 
                 // Record error count if failed
@@ -61,7 +61,7 @@ namespace BotView.Services.Diagnostics
                 {
                     if (!_apiErrorCounts.ContainsKey(key))
                         _apiErrorCounts[key] = 0;
-                    
+
                     _apiErrorCounts[key]++;
                 }
             }
@@ -83,7 +83,7 @@ namespace BotView.Services.Diagnostics
             {
                 if (!_cacheHitCounts.ContainsKey(key))
                     _cacheHitCounts[key] = 0;
-                
+
                 _cacheHitCounts[key]++;
             }
         }
@@ -104,7 +104,7 @@ namespace BotView.Services.Diagnostics
             {
                 if (!_cacheMissCounts.ContainsKey(key))
                     _cacheMissCounts[key] = 0;
-                
+
                 _cacheMissCounts[key]++;
             }
         }
@@ -129,6 +129,7 @@ namespace BotView.Services.Diagnostics
 
                 var times = _apiResponseTimes[key];
                 var averageTicks = times.Select(t => t.Ticks).Average();
+
                 return new TimeSpan((long)averageTicks);
             }
         }
@@ -215,6 +216,7 @@ namespace BotView.Services.Diagnostics
 
                 // API Response Times Summary
                 var responseTimeSummary = new Dictionary<string, object>();
+
                 foreach (var kvp in _apiResponseTimes)
                 {
                     if (kvp.Value.Count > 0)
@@ -229,11 +231,13 @@ namespace BotView.Services.Diagnostics
                         };
                     }
                 }
+
                 summary["ResponseTimes"] = responseTimeSummary;
 
                 // Cache Performance Summary
                 var cacheSummary = new Dictionary<string, object>();
                 var allCacheKeys = _cacheHitCounts.Keys.Union(_cacheMissCounts.Keys).Distinct();
+
                 foreach (var key in allCacheKeys)
                 {
                     var hits = _cacheHitCounts.ContainsKey(key) ? _cacheHitCounts[key] : 0;
@@ -249,10 +253,12 @@ namespace BotView.Services.Diagnostics
                         HitRatio = hitRatio
                     };
                 }
+
                 summary["Cache"] = cacheSummary;
 
                 // Error Rate Summary
                 var errorSummary = new Dictionary<string, object>();
+
                 foreach (var kvp in _apiRequestCounts)
                 {
                     var errors = _apiErrorCounts.ContainsKey(kvp.Key) ? _apiErrorCounts[kvp.Key] : 0;
@@ -265,6 +271,7 @@ namespace BotView.Services.Diagnostics
                         ErrorRate = errorRate
                     };
                 }
+
                 summary["Errors"] = errorSummary;
 
                 return summary;
@@ -303,6 +310,7 @@ namespace BotView.Services.Diagnostics
             {
                 result.Add("\n--- API Response Times ---");
                 var responseTimes = (Dictionary<string, object>)summary["ResponseTimes"];
+
                 if (responseTimes.Count == 0)
                 {
                     result.Add("No API requests recorded yet.");
@@ -327,6 +335,7 @@ namespace BotView.Services.Diagnostics
             {
                 result.Add("--- Cache Performance ---");
                 var cache = (Dictionary<string, object>)summary["Cache"];
+
                 if (cache.Count == 0)
                 {
                     result.Add("No cache operations recorded yet.");
@@ -351,6 +360,7 @@ namespace BotView.Services.Diagnostics
             {
                 result.Add("--- Error Rates ---");
                 var errors = (Dictionary<string, object>)summary["Errors"];
+
                 if (errors.Count == 0)
                 {
                     result.Add("No API requests recorded yet.");
@@ -377,7 +387,7 @@ namespace BotView.Services.Diagnostics
             var totalCacheHits = _cacheHitCounts.Values.Sum();
             var totalCacheMisses = _cacheMissCounts.Values.Sum();
             var totalCacheOperations = totalCacheHits + totalCacheMisses;
-            
+
             result.Add($"Total API Requests: {totalRequests}");
             result.Add($"Total API Errors: {totalErrors}");
             result.Add($"Overall Success Rate: {(totalRequests > 0 ? (1.0 - (double)totalErrors / totalRequests) : 0):P1}");
@@ -415,9 +425,9 @@ namespace BotView.Services.Diagnostics
         {
             var csv = new List<string>();
             csv.Add("Timestamp,Exchange,Operation,MetricType,Value,Unit");
-            
+
             var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-            
+
             // Export response times
             foreach (var kvp in _apiResponseTimes)
             {
@@ -429,16 +439,17 @@ namespace BotView.Services.Diagnostics
                     var avgMs = kvp.Value.Select(t => t.TotalMilliseconds).Average();
                     var minMs = kvp.Value.Min(t => t.TotalMilliseconds);
                     var maxMs = kvp.Value.Max(t => t.TotalMilliseconds);
-                    
+
                     csv.Add($"{timestamp},{exchange},{operation},AvgResponseTime,{avgMs:F2},ms");
                     csv.Add($"{timestamp},{exchange},{operation},MinResponseTime,{minMs:F2},ms");
                     csv.Add($"{timestamp},{exchange},{operation},MaxResponseTime,{maxMs:F2},ms");
                     csv.Add($"{timestamp},{exchange},{operation},RequestCount,{kvp.Value.Count},count");
                 }
             }
-            
+
             // Export cache metrics
             var allCacheKeys = _cacheHitCounts.Keys.Union(_cacheMissCounts.Keys).Distinct();
+
             foreach (var key in allCacheKeys)
             {
                 var parts = key.Split('_');
@@ -448,12 +459,12 @@ namespace BotView.Services.Diagnostics
                 var misses = _cacheMissCounts.ContainsKey(key) ? _cacheMissCounts[key] : 0;
                 var total = hits + misses;
                 var hitRatio = total > 0 ? (double)hits / total : 0.0;
-                
+
                 csv.Add($"{timestamp},{exchange},{operation},CacheHits,{hits},count");
                 csv.Add($"{timestamp},{exchange},{operation},CacheMisses,{misses},count");
                 csv.Add($"{timestamp},{exchange},{operation},CacheHitRatio,{hitRatio:F3},ratio");
             }
-            
+
             // Export error rates
             foreach (var kvp in _apiRequestCounts)
             {
@@ -462,12 +473,12 @@ namespace BotView.Services.Diagnostics
                 var operation = parts.Length > 1 ? parts[1] : "unknown";
                 var errors = _apiErrorCounts.ContainsKey(kvp.Key) ? _apiErrorCounts[kvp.Key] : 0;
                 var errorRate = kvp.Value > 0 ? (double)errors / kvp.Value : 0.0;
-                
+
                 csv.Add($"{timestamp},{exchange},{operation},TotalRequests,{kvp.Value},count");
                 csv.Add($"{timestamp},{exchange},{operation},ErrorCount,{errors},count");
                 csv.Add($"{timestamp},{exchange},{operation},ErrorRate,{errorRate:F3},ratio");
             }
-            
+
             return string.Join("\n", csv);
         }
     }

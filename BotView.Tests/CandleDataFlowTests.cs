@@ -57,6 +57,7 @@ public sealed class CandleDataFlowTests
         var missingTime = new ccxt.OHLCV { open = 100, high = 102, low = 99, close = 101, volume = 10 };
         var error = Assert.Throws<DataConversionException>(() =>
             CcxtCandleConverter.ConvertFromCCXT(new List<ccxt.OHLCV> { missingTime }, "1m"));
+
         Assert.Equal(DataConversionErrorType.InvalidFormat, error.ErrorType);
     }
 
@@ -88,10 +89,13 @@ public sealed class CandleDataFlowTests
     public void DemoCandlesKeepCountAndTimestampSpacingForEveryTimeframe()
     {
         var provider = new DataProvider();
+
         foreach (var timeframe in MarketCatalog.Timeframes)
         {
             var candles = provider.LoadDemoData(timeframe.Id);
+
             Assert.Equal(timeframe.DemoCandleCount, candles.Length);
+
             for (int i = 1; i < candles.Length; i++)
                 Assert.Equal((long)timeframe.Duration.TotalMilliseconds,
                     candles[i].Timestamp - candles[i - 1].Timestamp);
@@ -115,6 +119,7 @@ public sealed class CandleDataFlowTests
             .Enumerate(long.MinValue, long.MaxValue).Select(item => item.Candle));
 
         controller.SetCandles(Array.Empty<Candle>(), "4h");
+
         Assert.Equal("4h", controller.State.Timeframe);
         Assert.Equal(0, controller.State.Series.GetSnapshot().Count);
         Assert.False(controller.IsReady);
@@ -149,6 +154,7 @@ public sealed class CandleDataFlowTests
         Assert.False(useLiveLayout);
         var snapshot = published.GetSnapshot();
         var definition = MarketCatalog.GetTimeframe(publishedTimeframe!);
+
         Assert.Equal(definition.DemoCandleCount, snapshot.Count);
         Assert.Equal((long)definition.Duration.TotalMilliseconds, snapshot[1].Timestamp - snapshot[0].Timestamp);
     }
@@ -159,6 +165,7 @@ public sealed class CandleDataFlowTests
         Assert.Empty(CcxtCandleConverter.ConvertFromCCXT(Array.Empty<object[]>(), "1m"));
         var error = Assert.Throws<DataConversionException>(() =>
             CcxtCandleConverter.ConvertFromCCXT(new List<ccxt.OHLCV>(), "1m"));
+
         Assert.Equal(DataConversionErrorType.EmptyData, error.ErrorType);
     }
 
@@ -178,11 +185,25 @@ public sealed class CandleDataFlowTests
         invalid.timestamp = long.MaxValue;
         source[index] = invalid;
 
-        var error = Assert.Throws<DataConversionException>(() => typed
-            ? CcxtCandleConverter.ConvertFromCCXT(source, "1m")
-            : CcxtCandleConverter.ConvertFromCCXT(source.Select(c => new object[]
-                { c.timestamp!.Value, c.open!.Value, c.high!.Value, c.low!.Value, c.close!.Value, c.volume!.Value })
-                .ToArray(), "1m"));
+        var error = Assert.Throws<DataConversionException>(() =>
+        {
+            if (typed)
+                return CcxtCandleConverter.ConvertFromCCXT(source, "1m");
+
+            var untyped = source
+                .Select(c => new object[]
+                {
+                    c.timestamp!.Value,
+                    c.open!.Value,
+                    c.high!.Value,
+                    c.low!.Value,
+                    c.close!.Value,
+                    c.volume!.Value
+                })
+                .ToArray();
+
+            return CcxtCandleConverter.ConvertFromCCXT(untyped, "1m");
+        });
 
         Assert.Equal(DataConversionErrorType.InvalidFormat, error.ErrorType);
         Assert.IsType<ArgumentOutOfRangeException>(error.InnerException);
@@ -201,6 +222,7 @@ public sealed class CandleDataFlowTests
         };
         var error = Assert.Throws<DataConversionException>(() =>
             CcxtCandleConverter.ConvertFromCCXT(source, "1m"));
+
         Assert.Equal(DataConversionErrorType.InvalidFormat, error.ErrorType);
         Assert.Equal(0, error.CandleIndex);
     }

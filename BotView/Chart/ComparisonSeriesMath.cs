@@ -14,26 +14,35 @@ internal static class ComparisonSeriesMath
         anchor = default;
         using var main = primary.Enumerate(visibleFrom, visibleTo).GetEnumerator();
         using var other = comparison.Enumerate(visibleFrom, visibleTo).GetEnumerator();
-        if (!main.MoveNext() || !other.MoveNext()) return false;
+
+        if (!main.MoveNext() || !other.MoveNext())
+            return false;
+
         while (true)
         {
             var mainCandle = main.Current.Candle;
             var otherCandle = other.Current.Candle;
+
             if (mainCandle.Timestamp == otherCandle.Timestamp)
             {
                 if (double.IsFinite(mainCandle.Close) && mainCandle.Close > 0 &&
                     double.IsFinite(otherCandle.Close) && otherCandle.Close > 0)
                 {
                     anchor = new Anchor(mainCandle.Timestamp, mainCandle.Close, otherCandle.Close);
+
                     return true;
                 }
-                if (!main.MoveNext() || !other.MoveNext()) return false;
+
+                if (!main.MoveNext() || !other.MoveNext())
+                    return false;
             }
             else if (mainCandle.Timestamp < otherCandle.Timestamp)
             {
-                if (!main.MoveNext()) return false;
+                if (!main.MoveNext())
+                    return false;
             }
-            else if (!other.MoveNext()) return false;
+            else if (!other.MoveNext())
+                return false;
         }
     }
 

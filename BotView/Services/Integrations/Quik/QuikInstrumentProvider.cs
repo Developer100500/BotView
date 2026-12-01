@@ -23,37 +23,50 @@ public sealed class QuikInstrumentProvider : IInstrumentProvider
         "quik", "QUIK / MOEX", "", true, [], "quiksharp", "MOEX");
 
     /// <summary>Loads listing keys and native lots/contracts; unavailable financial valuation fields stay unknown.</summary>
-    public async Task<IReadOnlyList<Instrument>> GetInstrumentsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<TradingInstrument>> GetInstrumentsAsync(CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
         var token = linked.Token;
         await _loadGate.WaitAsync(token).ConfigureAwait(false);
+
         try
         {
             token.ThrowIfCancellationRequested();
             var client = _client ??= _clientFactory();
+
             if (!await client.IsConnectedAsync(token).ConfigureAwait(false))
                 throw new InvalidOperationException("The QUIK terminal is not connected to the broker. Sign in to QUIK and click Refresh.");
+
             var classes = (await client.GetClassesAsync(token).ConfigureAwait(false))
                 .Select(c => c.Trim()).ToHashSet(StringComparer.Ordinal);
-            var instruments = new List<Instrument>();
+            var instruments = new List<TradingInstrument>();
+
             foreach (var (classCode, market) in Markets)
             {
-                if (!classes.Contains(classCode)) continue;
+                if (!classes.Contains(classCode))
+                    continue;
+
                 var codes = (await client.GetSecuritiesAsync(classCode, token).ConfigureAwait(false))
                     .Select(c => c.Trim()).Where(c => c.Length > 0).Distinct(StringComparer.Ordinal);
+
                 foreach (var batch in codes.Chunk(8))
                 {
                     token.ThrowIfCancellationRequested();
                     var items = await Task.WhenAll(batch.Select(async code =>
                     {
                         var info = await client.GetSecurityAsync(classCode, code, token).ConfigureAwait(false);
-                        var name = !string.IsNullOrWhiteSpace(info.ShortName) ? info.ShortName.Trim()
-                            : !string.IsNullOrWhiteSpace(info.Name) ? info.Name.Trim() : code;
+                        var name = code;
+
+                        if (!string.IsNullOrWhiteSpace(info.ShortName))
+                            name = info.ShortName.Trim();
+                        else if (!string.IsNullOrWhiteSpace(info.Name))
+                            name = info.Name.Trim();
+
                         if (info.LotSize < 0 || !double.IsFinite(info.PriceStep) || info.PriceStep < 0)
                             throw new InvalidOperationException($"Invalid instrument description {classCode}:{code}.");
-                        return new Instrument(new InstrumentKey("MOEX", market, classCode, code), $"{classCode}:{code}", name,
+
+                        return new TradingInstrument(new InstrumentKey("MOEX", market, classCode, code), $"{classCode}:{code}", name,
                             LotSize: info.LotSize, PriceStep: info.PriceStep > 0 ? (decimal)info.PriceStep : null,
                             QuantityUnit: market == "futures" ? QuantityUnit.Contracts : QuantityUnit.Lots,
                             PriceQuotation: market switch
@@ -63,12 +76,16 @@ public sealed class QuikInstrumentProvider : IInstrumentProvider
                                 _ => PriceQuotation.CurrencyPerUnit
                             });
                     })).ConfigureAwait(false);
+
                     instruments.AddRange(items);
                 }
             }
+
             if (!await client.IsConnectedAsync(token).ConfigureAwait(false))
                 throw new InvalidOperationException("The QUIK broker connection was lost while loading the catalog.");
+
             token.ThrowIfCancellationRequested();
+
             return instruments.OrderBy(i => i.Key.Market, StringComparer.Ordinal)
                 .ThenBy(i => i.Key.SecurityId, StringComparer.OrdinalIgnoreCase).ToArray();
         }
@@ -76,8 +93,10 @@ public sealed class QuikInstrumentProvider : IInstrumentProvider
         {
             await CloseClientAsync().ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+
             if (ex is TimeoutException)
                 throw new TimeoutException("QUIK timed out. Check that QuikSharp.lua is running and verify the address and ports in quik.json.", ex);
+
             throw;
         }
         finally { _loadGate.Release(); }
@@ -87,14 +106,19 @@ public sealed class QuikInstrumentProvider : IInstrumentProvider
     {
         var client = _client;
         _client = null;
-        if (client is not null) await client.DisposeAsync().ConfigureAwait(false);
+
+        if (client is not null)
+            await client.DisposeAsync().ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         await _lifetime.CancelAsync().ConfigureAwait(false);
         await _loadGate.WaitAsync().ConfigureAwait(false);
+
         try { await CloseClientAsync().ConfigureAwait(false); }
         finally { _loadGate.Release(); }
     }

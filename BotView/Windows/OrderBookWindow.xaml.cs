@@ -17,34 +17,53 @@ public partial class OrderBookWindow : Window
     public Task CleanupTask { get; private set; } = Task.CompletedTask;
 
     /// <summary>Opens a network-specific book and delegates standalone account windows to its MainWindow owner.</summary>
-    public OrderBookWindow(string exchange, string symbol, IOrderBookService service,
-        TradingSessionManager? trading = null, TradingEnvironment environment = TradingEnvironment.Production, TradingMarket market = TradingMarket.CryptoSpot,
-        Action<TradingAccountProfile, InstrumentKey>? showOrders = null, Instrument? instrument = null, string? connectionId = null)
+    public OrderBookWindow(
+            string exchange,
+            string symbol,
+            IOrderBookService service,
+            TradingSessionManager? trading = null,
+            TradingEnvironment environment = TradingEnvironment.Production,
+            TradingMarket market = TradingMarket.CryptoSpot,
+            Action<TradingAccountProfile, InstrumentKey>? showOrders = null,
+            TradingInstrument? instrument = null,
+            string? connectionId = null)
     {
         InitializeComponent();
         _viewModel = new(exchange, symbol, service, trading, environment, market, instrument, connectionId);
+        
         OrdersButton.Click += (_, _) =>
         {
             if (_viewModel.CanOpenOrders && _viewModel.SelectedAccount is { } profile)
                 showOrders?.Invoke(profile, _viewModel.TradingInstrument);
         };
         DataContext = _viewModel;
+
         try
         {
-            _commands = new(_viewModel.ConnectionId, _viewModel.TradingInstrument, App.BookCommands,
-                new StubCommandInvocationHandler(), () => (_viewModel.SelectedAccount?.Id,
-                    _viewModel.ConnectedAccountId ?? (_viewModel.SelectedAccount?.Quik is { } q
-                        ? $"{q.FirmId}/{q.TradeAccount}/{q.ClientCode}/{q.LimitKind}" : null)));
+            _commands = new BookCommandController(
+                            _viewModel.ConnectionId,
+                            _viewModel.TradingInstrument,
+                            App.BookCommands,
+                            new StubCommandInvocationHandler(),
+                            () => (_viewModel.SelectedAccount?.Id,
+                                _viewModel.ConnectedAccountId ?? (_viewModel.SelectedAccount?.Quik is { } q
+                                    ? $"{q.FirmId}/{q.TradeAccount}/{q.ClientCode}/{q.LimitKind}" : null)));
+
             _commands.Changed += RefreshCommands;
             _commands.SettingsRequested += OpenInstrumentSettings;
+
             App.CommandInput?.Register(Ladder, _commands);
             App.BookCommands.Changed += ReloadCommandSettings;
+
             RefreshCommands();
         }
-        catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or JsonException or UnauthorizedAccessException)
+        catch (Exception ex)
+                when (ex is System.IO.IOException or System.IO.InvalidDataException or
+                JsonException or UnauthorizedAccessException)
         {
             CommandStatus.Text = $"Настройки команд не загружены: {ex.Message}";
         }
+
         CommandSettingsButton.Click += (_, _) => OpenInstrumentSettings();
         //HotkeysButton.Click += (_, _) =>
         //{
@@ -68,7 +87,13 @@ public partial class OrderBookWindow : Window
     /// <summary>Applies imports and edits to all open books on their owning UI thread.</summary>
     private void ReloadCommandSettings()
     {
-        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(ReloadCommandSettings); return; }
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(ReloadCommandSettings);
+
+            return;
+        }
+
         try { _commands?.Reload(); }
         catch (Exception ex) { CommandStatus.Text = ex.Message; }
     }
@@ -79,7 +104,7 @@ public partial class OrderBookWindow : Window
         try
         {
             new InstrumentCommandSettingsWindow(App.BookCommands, _viewModel.ConnectionId, _viewModel.ListedInstrument)
-                { Owner = this }.ShowDialog();
+            { Owner = this }.ShowDialog();
             _commands?.Reload();
         }
         catch (Exception ex) { CommandStatus.Text = ex.Message; }
@@ -88,31 +113,53 @@ public partial class OrderBookWindow : Window
     /// <summary>Shows selection and the complete accepted stub context without fabricating exchange state.</summary>
     private void RefreshCommands()
     {
-        if (_commands is not { } commands) return;
+        if (_commands is not { } commands)
+            return;
+
         var settings = commands.Settings;
         var values = settings.Monetary ? settings.Budgets : settings.Quantities;
         WorkingVolumes.Children.Clear();
+
         for (var index = 0; index < 5; index++)
         {
             var slot = index;
             var button = new System.Windows.Controls.Button
             {
-                Content = $"{index + 1}: {values[index]?.ToString() ?? "—"}", Margin = new(0, 0, 4, 4),
+                Content = $"{index + 1}: {values[index]?.ToString() ?? "—"}",
+                Margin = new(0, 0, 4, 4),
                 FontWeight = index == settings.SelectedVolume ? FontWeights.Bold : FontWeights.Normal
             };
             button.Click += (_, _) => commands.KeyDown(System.Windows.Input.Key.D1 + slot);
             WorkingVolumes.Children.Add(button);
         }
+
         WorkingVolumeUnits.Text = settings.Monetary
             ? $"Сумма ({_viewModel.ListedInstrument.SettlementCurrency ?? _viewModel.ListedInstrument.Currency ?? "неизвестна"})"
             : $"Количество ({_viewModel.ListedInstrument.QuantityUnit})";
-        CommandStatus.Text = commands.ActiveMode is { } mode ? $"Режим: {mode} · Esc — отмена" :
-            commands.LastResult is { } result ? $"{result.Message}\n{BookCommandCatalog.All.Single(d => d.Id == result.Invocation.Command).Label} · " +
-                $"объём: {result.Invocation.Volume?.ToString() ?? "не задан"} · цена: {result.Invocation.Price?.ToString() ?? "не задана"}" +
-                (result.Invocation.EndPrice is { } end ? $" → {end}" : "") +
-                (result.Invocation.WheelDelta is { } delta ? $" · колесо {delta}" : "") +
-                $"\n{result.Invocation.Instrument.Board} {result.Invocation.Instrument.SecurityId} · {result.Invocation.AccountId ?? "счёт не выбран"}"
-                : "Новые команды: заглушки. SL/TP и трейлинг не исполняются.";
+
+        if (commands.ActiveMode is { } mode)
+        {
+            CommandStatus.Text = $"Режим: {mode} · Esc — отмена";
+        }
+        else if (commands.LastResult is { } result)
+        {
+            var invocation = result.Invocation;
+            var commandLabel = BookCommandCatalog.All.Single(d => d.Id == invocation.Command).Label;
+            var volume = invocation.Volume?.ToString() ?? "не задан";
+            var price = invocation.Price?.ToString() ?? "не задана";
+            var endPrice = invocation.EndPrice is { } end ? $" → {end}" : "";
+            var wheel = invocation.WheelDelta is { } delta ? $" · колесо {delta}" : "";
+            var instrument = invocation.Instrument;
+            var account = invocation.AccountId ?? "счёт не выбран";
+
+            CommandStatus.Text = $"{result.Message}\n{commandLabel} · объём: {volume} · цена: {price}{endPrice}{wheel}"
+                + $"\n{instrument.Board} {instrument.SecurityId} · {account}";
+        }
+        else
+        {
+            CommandStatus.Text = "Новые команды: заглушки. SL/TP и трейлинг не исполняются.";
+        }
+
         CommandStatus.ToolTip = commands.LastResult is { } last
             ? JsonSerializer.Serialize(last.Invocation, new JsonSerializerOptions { Converters = { new JsonStringEnumConverter() } })
             : CommandStatus.Text;

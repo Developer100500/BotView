@@ -28,7 +28,7 @@ namespace BotView.Services.Diagnostics
         {
             string contextInfo = string.IsNullOrEmpty(context) ? "" : $" Context: {context}";
             Console.WriteLine($"{_prefix} ERROR: Data conversion failed. {exception.Message}{contextInfo}");
-            
+
             if (exception.InnerException != null)
             {
                 Console.WriteLine($"{_prefix} Inner exception: {exception.InnerException.Message}");

@@ -8,7 +8,7 @@ public static class TradingValueCalculator
     /// <summary>Returns value in settlement currency or null if metadata is missing. Bond dirty value
     /// includes current face value and accrued interest per security; points use monetary tick value.
     /// ProviderSpecific (e.g. inverse/quanto) requires the adapter's valuation implementation.</summary>
-    public static Money? Calculate(Instrument instrument, decimal quantity, decimal price, bool includeAccruedInterest = true)
+    public static Money? Calculate(TradingInstrument instrument, decimal quantity, decimal price, bool includeAccruedInterest = true)
     {
         if (quantity < 0)
         {
@@ -20,9 +20,10 @@ public static class TradingValueCalculator
     }
 
     /// <summary>Evaluates the instrument-specific formula; the public boundary treats overflow as unavailable value.</summary>
-    private static Money? CalculateCore(Instrument instrument, decimal quantity, decimal price, bool includeAccruedInterest)
+    private static Money? CalculateCore(TradingInstrument instrument, decimal quantity, decimal price, bool includeAccruedInterest)
     {
         var currency = instrument.SettlementCurrency ?? instrument.Currency;
+
         if (string.IsNullOrWhiteSpace(currency))
         {
             return null;
@@ -36,15 +37,20 @@ public static class TradingValueCalculator
         }
 
         decimal? value = null;
+
         switch (instrument.PriceQuotation)
         {
             case PriceQuotation.CurrencyPerUnit:
                 var units = Units(instrument, quantity);
-                if (units.HasValue) value = price * units.Value;
+
+                if (units.HasValue)
+                    value = price * units.Value;
+
                 break;
 
             case PriceQuotation.PercentOfFaceValue:
                 var securities = Units(instrument, quantity);
+
                 if (instrument.QuantityUnit == QuantityUnit.Contracts || securities is null || instrument.FaceValue is not > 0 ||
                     includeAccruedInterest && instrument.AccruedInterest is null)
                 {
@@ -69,7 +75,7 @@ public static class TradingValueCalculator
     }
 
     /// <summary>Converts provider order quantities only when the underlying multiplier is known.</summary>
-    private static decimal? Units(Instrument instrument, decimal quantity) => instrument.QuantityUnit switch
+    private static decimal? Units(TradingInstrument instrument, decimal quantity) => instrument.QuantityUnit switch
     {
         QuantityUnit.BaseAsset or QuantityUnit.Units => quantity,
         QuantityUnit.Lots when instrument.LotSize > 0 => quantity * instrument.LotSize,

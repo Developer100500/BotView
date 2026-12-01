@@ -44,6 +44,7 @@ namespace BotView.Configuration
             var definition = MarketCatalog.Exchanges.FirstOrDefault(item =>
                 item.Id.Equals(exchange, StringComparison.OrdinalIgnoreCase) ||
                 item.DisplayName.Equals(exchange, StringComparison.OrdinalIgnoreCase));
+
             return definition?.SupportedTimeframes.ToList() ?? SupportedTimeframes;
         }
 

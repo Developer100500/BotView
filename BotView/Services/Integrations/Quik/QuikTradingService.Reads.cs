@@ -13,7 +13,8 @@ public sealed record QuikAccountDetails(
     string Account, // trading account
     int LimitKind,  // clearing date, like T0, T1 or T2
     string Classes  // Security type. For example, TQBR for stocks and SPBFUT for futures
-) {
+)
+{
     public string Label => $"{Firm} · {Account} · client {Client} · limit {LimitKind}";
 }
 
@@ -21,11 +22,17 @@ public sealed record QuikAccountDetails(
 internal interface IQuikAccountReader : IAsyncDisposable
 {
     event Action<TradingStream>? AccountChanged;
+
     Task<bool> ConnectedAsync(CancellationToken ct);
-    Task<Instrument> InstrumentAsync(InstrumentKey key, CancellationToken ct);
+
+    Task<TradingInstrument> InstrumentAsync(InstrumentKey key, CancellationToken ct);
+
     Task<IReadOnlyList<OrderSnapshot>> OrdersAsync(TradingAccountProfile profile, InstrumentKey key, CancellationToken ct);
+
     Task<IReadOnlyList<ExecutionSnapshot>> TradesAsync(TradingAccountProfile profile, InstrumentKey key, CancellationToken ct);
+
     Task<AccountSnapshot> BalanceAsync(TradingAccountProfile profile, CancellationToken ct);
+
     Task<IReadOnlyList<PositionSnapshot>> PositionsAsync(TradingAccountProfile profile, InstrumentKey key, CancellationToken ct);
 }
 
@@ -33,7 +40,7 @@ public sealed partial class QuikTradingService
 {
     private readonly QuikConnectionPool.Lease? _lease;
     private readonly TimeSpan _timeout;
-    private readonly ConcurrentDictionary<InstrumentKey, Instrument> _instruments = new();
+    private readonly ConcurrentDictionary<InstrumentKey, TradingInstrument> _instruments = new();
     private readonly ConcurrentDictionary<InstrumentKey, bool> _subscriptions = new();
     private readonly SemaphoreSlim _initialization = new(1, 1);
     private readonly QuikOrderEventBuffer _orderEvents = new();
@@ -49,9 +56,11 @@ public sealed partial class QuikTradingService
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         await _initialization.WaitAsync(ct).ConfigureAwait(false);
+
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
             if (_client is not null)
                 return _client;
 
@@ -84,17 +93,20 @@ public sealed partial class QuikTradingService
             return await _accountReader.ConnectedAsync(ct).ConfigureAwait(false);
 
         var client = await ClientAsync(ct).ConfigureAwait(false);
+
         return await client.Service.IsConnected((int)_timeout.TotalMilliseconds).WaitAsync(_timeout, ct).ConfigureAwait(false);
     }
 
     /// <summary>Loads pricing units without inventing absent monetary metadata.</summary>
-    private async Task<Instrument> ReadInstrumentAsync(InstrumentKey key, CancellationToken ct)
+    private async Task<TradingInstrument> ReadInstrumentAsync(InstrumentKey key, CancellationToken ct)
     {
         ValidateKey(key);
+
         if (_accountReader is not null)
         {
             var metadata = await _accountReader.InstrumentAsync(key, ct).ConfigureAwait(false);
             _instruments[key] = metadata;
+
             return metadata;
         }
 
@@ -103,18 +115,20 @@ public sealed partial class QuikTradingService
 
         var client = await ClientAsync(ct);
         var info = await client.Class.GetSecurityInfo(key.Board, key.SecurityId).WaitAsync(_timeout, ct);
+
         if (info is null || info.LotSize <= 0 || info.MinPriceStep <= 0)
             throw new InvalidOperationException("QUIK: отсутствуют размер лота или шаг цены.");
 
         var currency = await ParameterAsync(client, key, "CURRENCYID", ct);
         var tickValueText = key.Market == "futures" ? await ParameterAsync(client, key, "STEPPRICE", ct) : null;
         decimal? tickValue = decimal.TryParse(tickValueText, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value > 0 ? value : null;
-        var instrument = new Instrument(key, $"{key.Board}:{key.SecurityId}", info.ShortName ?? info.Name ?? key.SecurityId,
+        var instrument = new TradingInstrument(key, $"{key.Board}:{key.SecurityId}", info.ShortName ?? info.Name ?? key.SecurityId,
             currency, info.LotSize, (decimal)info.MinPriceStep,
             QuantityUnit: key.Market == "futures" ? QuantityUnit.Contracts : QuantityUnit.Lots,
             PriceQuotation: key.Market == "futures" ? PriceQuotation.Points : PriceQuotation.CurrencyPerUnit,
             TickValue: tickValue, SettlementCurrency: currency);
         _instruments[key] = instrument;
+
         return instrument;
     }
 
@@ -126,7 +140,8 @@ public sealed partial class QuikTradingService
             // Request the parameter for this board and security, bounded by the client timeout and cancellation.
             var result = await client.Trading.GetParamEx2(key.Board, key.SecurityId, parameter).WaitAsync(_timeout, ct);
 
-            if (result is null) return null; // A missing terminal response stays unknown.
+            if (result is null)
+                return null; // A missing terminal response stays unknown.
 
             // CURRENCYID carries the currency code in ParamImage; ParamValue may only be a numeric id.
             if (parameter == "CURRENCYID")
@@ -137,6 +152,7 @@ public sealed partial class QuikTradingService
                 // Blank text, "0", and an em dash mean the currency was not reported.
                 return string.IsNullOrWhiteSpace(currency) || currency is "0" or "—" ? null : currency.Trim();
             }
+
             // Other parameters are read from ParamValue; blank text stays unknown.
             return string.IsNullOrWhiteSpace(result.ParamValue) ? null : result.ParamValue;
         }
@@ -155,18 +171,23 @@ public sealed partial class QuikTradingService
         // Completes this read from the matching event without retaining a second current snapshot.
         void ReceiveQuote(OrderBookSnapshot snapshot)
         {
-            if (snapshot.Market.Instrument?.Key == key) nextQuote.TrySetResult(snapshot);
+            if (snapshot.Market.Instrument?.Key == key)
+                nextQuote.TrySetResult(snapshot);
         }
 
         BookChanged += ReceiveQuote;
+
         try
         {
             await lease.BookGate.WaitAsync(ct).ConfigureAwait(false);
+
             try
             {
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
                 if (_subscriptions.TryAdd(key, true))
                     lease.RetainBook(key);
+
                 if (!await client.OrderBook.IsSubscribed(key.Board, key.SecurityId).WaitAsync(_timeout, ct))
                 {
                     if (!await client.OrderBook.Subscribe(key.Board, key.SecurityId).WaitAsync(_timeout, ct))
@@ -185,6 +206,7 @@ public sealed partial class QuikTradingService
     private void OnQuote(QuikSharp.DataStructures.OrderBook book)
     {
         var key = Key(book.class_code, book.sec_code);
+
         if (_subscriptions.ContainsKey(key) && _instruments.TryGetValue(key, out var instrument))
         {
             var snapshot = MapBook(book, instrument);
@@ -210,14 +232,19 @@ public sealed partial class QuikTradingService
             {
                 foreach (var deposit in deposits.Where(d => d.FirmId == account.Firmid && d.TrdAccId == account.TrdaccId))
                     result.Add(new(account.Firmid, deposit.ClientCode ?? "", account.TrdaccId, (int)deposit.LimitKindInt, "TQBR"));
+
                 // Empty portfolios can still have cash limits; the user explicitly selects an account/client tuple.
                 foreach (var cash in money.Where(m => m.FirmId == account.Firmid))
                     result.Add(new(account.Firmid, cash.ClientCode ?? "", account.TrdaccId, cash.LimitKind, "TQBR"));
             }
-            if (!account.ClassCodes.Contains("SPBFUT", StringComparison.Ordinal)) continue;
+
+            if (!account.ClassCodes.Contains("SPBFUT", StringComparison.Ordinal))
+                continue;
+
             var clients = orders.Where(o => o.FirmId == account.Firmid && o.Account == account.TrdaccId).Select(o => o.ClientCode)
                 .Concat(trades.Where(t => t.FirmId == account.Firmid && t.Account == account.TrdaccId).Select(t => t.ClientCode))
                 .Where(c => c is not null).Distinct().ToList();
+
             if (clients.Count == 0)
             {
                 try
@@ -227,10 +254,12 @@ public sealed partial class QuikTradingService
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception) { clients.Add(""); }
             }
+
             foreach (var limit in futures.Where(f => f.FirmId == account.Firmid && f.TrdAccId == account.TrdaccId))
                 foreach (var code in clients)
                     result.Add(new(account.Firmid, code, account.TrdaccId, limit.LimitType, "SPBFUT"));
         }
+
         return result.Distinct().ToArray();
     }
 
@@ -238,6 +267,7 @@ public sealed partial class QuikTradingService
     private async Task<IReadOnlyList<OrderSnapshot>> ReadOrdersAsync(InstrumentKey key, CancellationToken ct)
     {
         var profile = RequireProfile();
+
         if (_accountReader is not null)
             return await _accountReader.OrdersAsync(profile, key, ct).ConfigureAwait(false);
 
@@ -249,12 +279,15 @@ public sealed partial class QuikTradingService
         var accounts = await client.Class.GetTradeAccounts().WaitAsync(_timeout, ct);
         var firms = accounts.Where(a => a.TrdaccId == route.TradeAccount && a.ClassCodes.Contains(key.Board, StringComparison.Ordinal))
             .Select(a => a.Firmid).Distinct().ToArray();
+
         if (firms.Length != 1 || firms[0] != route.FirmId)
             throw new InvalidOperationException("QUIK: невозможно однозначно определить фирму условных заявок.");
+
         var snapshot = orders.Where(o => Matches(route, o.FirmId, o.Account, o.ClientCode) && o.ClassCode == key.Board && o.SecCode == key.SecurityId)
             .Select(o => MapOrder(o, key))
             .Concat(stops.Where(s => s.Account == route.TradeAccount && s.ClientCode == route.ClientCode && s.ClassCode == key.Board && s.SecCode == key.SecurityId)
                 .Select(s => MapStop(s, key))).ToArray();
+
         return _orderEvents.Merge(route, key, snapshot, started);
     }
 
@@ -263,11 +296,13 @@ public sealed partial class QuikTradingService
     {
         ValidateInstrument(key);
         var profile = RequireProfile();
+
         if (_accountReader is not null)
             return await _accountReader.TradesAsync(profile, key, ct).ConfigureAwait(false);
 
         var client = await ClientAsync(ct);
         var trades = await client.Trading.GetTrades(key.Board, key.SecurityId).WaitAsync(_timeout, ct);
+
         return trades.Where(t => Matches(profile.Quik!, t.FirmId, t.Account, t.ClientCode) && t.ClassCode == key.Board && t.SecCode == key.SecurityId)
             .GroupBy(t => t.TradeNum).Select(g => g.Last())
             .Select(t => new ExecutionSnapshot(t.TradeNum.ToString(CultureInfo.InvariantCulture), new(key, t.OrderNum.ToString(CultureInfo.InvariantCulture)),
@@ -279,21 +314,28 @@ public sealed partial class QuikTradingService
     public async Task<AccountSnapshot> FetchBalanceAsync(CancellationToken ct = default)
     {
         var profile = RequireProfile();
+
         if (_accountReader is not null)
             return await _accountReader.BalanceAsync(profile, ct).ConfigureAwait(false);
 
         var client = await ClientAsync(ct);
-        if (!await ConnectedAsync(ct)) throw new InvalidOperationException("QUIK не подключён к брокеру.");
+
+        if (!await ConnectedAsync(ct))
+            throw new InvalidOperationException("QUIK не подключён к брокеру.");
+
         var route = profile.Quik!;
         var context = Account;
         var accounts = await client.Class.GetTradeAccounts().WaitAsync(_timeout, ct);
         var board = profile.Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR";
+
         if (!accounts.Any(a => a.Firmid == route.FirmId && a.TrdaccId == route.TradeAccount && a.ClassCodes.Contains(board, StringComparison.Ordinal)))
             throw new InvalidOperationException("QUIK не вернул выбранный торговый счёт для этого класса инструментов.");
+
         if (profile.Market == TradingMarket.MoexFutures)
         {
             var limits = await client.Trading.GetFuturesClientLimits().WaitAsync(_timeout, ct);
             var selected = limits.Where(l => l.FirmId == route.FirmId && l.TrdAccId == route.TradeAccount && l.LimitType == route.LimitKind).ToArray();
+
             return new(context, [], null, selected.Select(l => new MarginSnapshot(l.CurrCode,
                 Equity: (decimal)l.CbpLimit, AvailableFunds: (decimal)(l.CbpLimit - l.CbpLUsed),
                 InitialMargin: (decimal)l.CbpLUsedForPositions, VariationMargin: (decimal)l.VarMargin)).ToArray(), DateTimeOffset.UtcNow);
@@ -303,6 +345,7 @@ public sealed partial class QuikTradingService
         var balances = money.Where(m => m.FirmId == route.FirmId && m.ClientCode == route.ClientCode && m.LimitKind == route.LimitKind)
             .GroupBy(m => (m.CurrCode, m.Tag)).Select(g => g.Last())
             .Select(m => new AccountBalance(m.CurrCode, (decimal)m.CurrentBal, (decimal)(m.CurrentBal - m.Locked), (decimal)m.Locked)).ToArray();
+
         return new(context, balances, null, null, DateTimeOffset.UtcNow);
     }
 
@@ -311,6 +354,7 @@ public sealed partial class QuikTradingService
     {
         ValidateInstrument(key);
         var profile = RequireProfile();
+
         if (_accountReader is not null)
             return await _accountReader.PositionsAsync(profile, key, ct).ConfigureAwait(false);
 
@@ -319,10 +363,14 @@ public sealed partial class QuikTradingService
         var instrument = await ReadInstrumentAsync(key, ct).ConfigureAwait(false);
         decimal quantity;
         decimal? average;
+
         if (key.Market == "futures")
         {
             var holding = await client.Trading.GetFuturesHolding(route.FirmId, route.TradeAccount, key.SecurityId, route.LimitKind).WaitAsync(_timeout, ct);
-            if (holding is null) return [];
+
+            if (holding is null)
+                return [];
+
             quantity = (decimal)holding.totalNet;
             average = (decimal)holding.avrPosnPrice;
         }
@@ -331,12 +379,21 @@ public sealed partial class QuikTradingService
             var holdings = await client.Trading.GetDepoLimits().WaitAsync(_timeout, ct);
             var holding = holdings.SingleOrDefault(h => h.FirmId == route.FirmId && h.TrdAccId == route.TradeAccount &&
                 h.ClientCode == route.ClientCode && h.LimitKindInt == route.LimitKind && h.SecCode == key.SecurityId);
-            if (holding is null) return [];
+
+            if (holding is null)
+                return [];
+
             quantity = holding.CurrentBalance / instrument.LotSize;
             average = (decimal)holding.AweragePositionPrice;
         }
-        return quantity == 0 ? [] : [new(key, quantity > 0 ? PositionSide.Long : PositionSide.Short,
-            Math.Abs(quantity), key.Market == "futures" ? QuantityUnit.Contracts : QuantityUnit.Lots, average, Hedged: false)];
+
+        if (quantity == 0)
+            return [];
+
+        var side = quantity > 0 ? PositionSide.Long : PositionSide.Short;
+        var unit = key.Market == "futures" ? QuantityUnit.Contracts : QuantityUnit.Lots;
+
+        return [new PositionSnapshot(key, side, Math.Abs(quantity), unit, average, Hedged: false)];
     }
 
     /// <summary>Keeps every account discriminator explicit instead of accepting partial routing matches.</summary>
@@ -360,7 +417,7 @@ public sealed partial class QuikTradingService
     }
 
     /// <summary>Copies, sorts and groups levels; QUIK Level II quantities already use lots/contracts.</summary>
-    internal static OrderBookSnapshot MapBook(QuikSharp.DataStructures.OrderBook book, Instrument instrument) => new(
+    internal static OrderBookSnapshot MapBook(QuikSharp.DataStructures.OrderBook book, TradingInstrument instrument) => new(
         new(instrument.Symbol, instrument.QuantityUnit == QuantityUnit.Contracts ? "contracts" : "lots",
             instrument.Currency ?? "—", instrument.PriceStep!.Value, instrument),
         (book.bid ?? []).Select(l => new OrderBookLevel((decimal)l.price, (decimal)l.quantity)).GroupBy(l => l.Price)
@@ -416,7 +473,9 @@ public sealed partial class QuikTradingService
     /// <summary>Uses Moscow exchange time rather than the workstation's local timezone.</summary>
     private static DateTimeOffset Timestamp(QuikDateTime? value)
     {
-        if (value is null || value.year < 1970 || value.month is < 1 or > 12 || value.day < 1) return DateTimeOffset.MinValue;
+        if (value is null || value.year < 1970 || value.month is < 1 or > 12 || value.day < 1)
+            return DateTimeOffset.MinValue;
+
         try { return new(value.year, value.month, value.day, value.hour, value.min, value.sec, TimeSpan.FromHours(3)); }
         catch (ArgumentOutOfRangeException) { return DateTimeOffset.MinValue; }
     }
@@ -435,6 +494,7 @@ public sealed partial class QuikTradingService
     {
         var lease = TerminalLease;
         await lease.BookGate.WaitAsync().ConfigureAwait(false);
+
         try
         {
             if (_subscriptions.TryRemove(key, out _) && lease.ReleaseBook(key) && _client is { } client)
@@ -460,6 +520,7 @@ public sealed partial class QuikTradingService
     {
         var lease = TerminalLease;
         await _initialization.WaitAsync().ConfigureAwait(false);
+
         try
         {
             if (_client is { } client)
@@ -486,6 +547,7 @@ public sealed partial class QuikTradingService
         // Wait for a subscription that passed the disposal check while holding the gate.
         IReadOnlyCollection<InstrumentKey> subscribedKeys;
         await lease.BookGate.WaitAsync().ConfigureAwait(false);
+
         try
         {
             subscribedKeys = _subscriptions.Keys.ToArray();

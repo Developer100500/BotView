@@ -71,7 +71,12 @@ public sealed class MarketMoversTests
         var service = new Mock<IExchangeService>();
         CancellationToken oldToken = default;
         service.Setup(s => s.GetMarketMoversAsync("binance", It.IsAny<CancellationToken>()))
-            .Returns((string _, CancellationToken ct) => { oldToken = ct; return oldResponse.Task; });
+            .Returns((string _, CancellationToken ct) =>
+            {
+                oldToken = ct;
+
+                return oldResponse.Task;
+            });
         service.Setup(s => s.GetMarketMoversAsync("bybit", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { new MarketMover("NEW/USDT", 5) });
         using var viewModel = new MarketMoversViewModel(service.Object);
@@ -110,7 +115,12 @@ public sealed class MarketMoversTests
         var service = new Mock<IExchangeService>();
         CancellationToken token = default;
         service.Setup(s => s.GetMarketMoversAsync("binance", It.IsAny<CancellationToken>()))
-            .Returns((string _, CancellationToken ct) => { token = ct; return response.Task; });
+            .Returns((string _, CancellationToken ct) =>
+            {
+                token = ct;
+
+                return response.Task;
+            });
         var viewModel = new MarketMoversViewModel(service.Object);
         var load = viewModel.SetExchangeAsync("binance");
 

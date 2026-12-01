@@ -18,6 +18,7 @@ public sealed record QuikConnectionOptions
                 ?? throw new InvalidDataException("The quik.json file contains no connection settings.")
             : new QuikConnectionOptions();
         options.Validate();
+
         return options;
     }
 

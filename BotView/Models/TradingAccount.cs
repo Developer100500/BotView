@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 namespace BotView.Models;
 
 public enum TradingEnvironment { Testnet, Production }
+
 public enum TradingMarket { CryptoSpot, UsdtFutures, MoexShares, MoexFutures }
 
 /// <summary>Terminal routing metadata; it contains no API credentials.</summary>
@@ -39,20 +40,37 @@ public sealed class AccountCredentials : IDisposable
         _secret = secret.ToCharArray();
     }
 
-    [JsonIgnore] public string ApiKey { get {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        return new(_apiKey); }
+    [JsonIgnore]
+    public string ApiKey
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            return new(_apiKey);
+        }
     }
-    [JsonIgnore] public string Secret { get {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        return new(_secret); }
+
+    [JsonIgnore]
+    public string Secret
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            return new(_secret);
+        }
     }
+
     public AccountCredentials Copy() => new(ApiKey, Secret);
+
     public override string ToString() => "Account credentials (redacted)";
 
     public void Dispose()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
+
         _disposed = true;
         Array.Clear(_apiKey);
         Array.Clear(_secret);
@@ -60,4 +78,5 @@ public sealed class AccountCredentials : IDisposable
 }
 
 public sealed record AccountPermissions(bool? CanTrade = null, bool? CanWithdraw = null);
+
 public sealed record AccountVerificationResult(bool Connected, AccountPermissions Permissions, string Message);

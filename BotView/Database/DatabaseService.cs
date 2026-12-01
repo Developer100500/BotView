@@ -57,11 +57,13 @@ namespace BotView.Database
                 }
 
                 Debug.WriteLine($"Loaded {models.Count} trading pairs from database.");
+
                 return models;
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"Error loading trading pairs: {ex.Message}");
+
                 return new List<TradingPairModel>();
             }
         }
@@ -104,6 +106,7 @@ namespace BotView.Database
             using var command = connection.CreateCommand();
             command.CommandText = "SELECT COUNT(*) FROM TradingPairs";
             var count = Convert.ToInt32(command.ExecuteScalar());
+
             return count > 0;
         }
 
@@ -116,6 +119,7 @@ namespace BotView.Database
             using var command = connection.CreateCommand();
             command.CommandText = "INSERT INTO Users (Username) VALUES (@username); SELECT last_insert_rowid();";
             command.Parameters.AddWithValue("@username", username);
+
             return Convert.ToInt32(command.ExecuteScalar());
         }
 
@@ -128,6 +132,7 @@ namespace BotView.Database
             using var command = connection.CreateCommand();
             command.CommandText = "INSERT INTO TradingPairs (Symbol) VALUES (@symbol); SELECT last_insert_rowid();";
             command.Parameters.AddWithValue("@symbol", symbol);
+
             return Convert.ToInt32(command.ExecuteScalar());
         }
 
@@ -156,6 +161,7 @@ namespace BotView.Database
             command.CommandText = "SELECT Id, Symbol FROM TradingPairs ORDER BY Symbol";
 
             using var reader = command.ExecuteReader();
+
             while (reader.Read())
             {
                 pairs.Add(new TradingPair
@@ -186,6 +192,7 @@ namespace BotView.Database
             command.Parameters.AddWithValue("@userId", userId);
 
             using var reader = command.ExecuteReader();
+
             while (reader.Read())
             {
                 pairs.Add(new TradingPair
@@ -209,6 +216,7 @@ namespace BotView.Database
             command.Parameters.AddWithValue("@symbol", symbol);
 
             var result = command.ExecuteScalar();
+
             return result != null ? Convert.ToInt32(result) : null;
         }
 
@@ -219,10 +227,11 @@ namespace BotView.Database
             int userId = AddUser("TestUser");
 
             // Добавляем торговые пары
-            string[] symbols = { "BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT", 
+            string[] symbols = { "BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT",
                                  "TON/USDT", "XRP/USDT", "DOGE/USDT", "AVAX/USDT", "LINK/USDT" };
-            
+
             var pairIds = new Dictionary<string, int>();
+
             foreach (var symbol in symbols)
             {
                 pairIds[symbol] = AddTradingPair(symbol);
@@ -230,6 +239,7 @@ namespace BotView.Database
 
             // Добавляем избранные пары для тестового пользователя
             string[] favorites = { "BTC/USDT", "ETH/USDT", "SOL/USDT" };
+
             foreach (var symbol in favorites)
             {
                 AddFavoritePair(userId, pairIds[symbol]);
@@ -243,6 +253,7 @@ namespace BotView.Database
             {
                 using var connection = CreateConnection();
                 connection.Open();
+
                 return true;
             }
             catch

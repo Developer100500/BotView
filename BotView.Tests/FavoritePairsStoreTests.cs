@@ -21,6 +21,7 @@ namespace BotView.Tests
             store.Add("bybit", "ETH/USDT");
 
             var reloaded = new FavoritePairsStore(filePath);
+
             Assert.Equal(new[] { "BTC/USDT" }, reloaded.GetFavorites("binance"));
             Assert.Equal(new[] { "ETH/USDT" }, reloaded.GetFavorites("BYBIT"));
 
@@ -41,6 +42,7 @@ namespace BotView.Tests
 
             Assert.Single(store.GetFavorites("okx"));
             using JsonDocument json = JsonDocument.Parse(File.ReadAllText(filePath));
+
             Assert.Equal(1, json.RootElement.GetProperty("Version").GetInt32());
             Assert.Equal(
                 "SOL/USDT",

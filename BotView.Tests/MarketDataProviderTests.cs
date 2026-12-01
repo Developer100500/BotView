@@ -14,9 +14,15 @@ namespace BotView.Tests;
 public sealed class MarketDataProviderTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
     private static Candle Bar(long time, double price = 100, double volume = 10) => new()
     {
-        Timestamp = time, Open = price, High = price + 1, Low = price - 1, Close = price, Volume = volume
+        Timestamp = time,
+        Open = price,
+        High = price + 1,
+        Low = price - 1,
+        Close = price,
+        Volume = volume
     };
 
     [Theory]
@@ -29,9 +35,11 @@ public sealed class MarketDataProviderTests
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
         await using var exchange = new ExchangeService(CcxtMarketDataProvider.CreateDefaults(), maxRetryAttempts: 1);
         var latest = await exchange.GetCandlesAsync(id, "BTC/USDT", "1m", null, 10, timeout.Token);
+
         Assert.Equal(10, latest.Length);
         var boundary = latest[0].OpenTimeUtc;
         var older = await exchange.GetCandlesAsync(id, "BTC/USDT", "1m", boundary, 10, timeout.Token);
+
         Assert.Equal(10, older.Length);
         Assert.All(older, c => Assert.True(c.OpenTimeUtc < boundary));
         Assert.Equal(older.OrderBy(c => c.Timestamp), older);
@@ -59,6 +67,7 @@ public sealed class MarketDataProviderTests
         var controller = new ChartController();
         controller.SetViewSize(870, 550);
         controller.SetSeries(vm.CurrentSeries, "1m");
+
         Assert.True(controller.IsReady);
         Assert.Equal(2, controller.State.Series.GetSnapshot().Count);
         Assert.All(provider.Requests, r => Assert.Null(r.Before));
@@ -73,6 +82,7 @@ public sealed class MarketDataProviderTests
         await using var data = new MarketDataService(exchange);
         using var iss = await data.SubscribeAsync(new("moex-iss", "TESTF", "1m"), 250, Ct);
         using var quik = await data.SubscribeAsync(new("vtb-quik", "TESTF", "1m"), 250, Ct);
+
         Assert.NotSame(iss.Series, quik.Series);
         Assert.Equal(100, iss.Series.GetSnapshot()[0].Close);
         Assert.Equal(105, quik.Series.GetSnapshot()[0].Close);
@@ -89,6 +99,7 @@ public sealed class MarketDataProviderTests
         await using var exchange = new ExchangeService(providers: [provider]);
         await using var data = new MarketDataService(exchange);
         using var subscription = await data.SubscribeAsync(new("test", "TESTF", "1m"), 2, Ct);
+
         Assert.Single(provider.Requests);
         Assert.Equal(2, await data.LoadOlderAsync(subscription.Key, 2, Ct));
         Assert.Equal(monday, provider.Requests.Last().Before);
@@ -109,6 +120,7 @@ public sealed class MarketDataProviderTests
         provider.Updates.Writer.TryWrite(new(Bar(60_000, -3, 25), true));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(2), Ct);
         var snapshot = subscription.Series.GetSnapshot();
+
         Assert.Equal(-3, snapshot[0].Close);
         Assert.Equal(25, snapshot[0].Volume);
         Assert.Null(snapshot.Live);
@@ -122,6 +134,7 @@ public sealed class MarketDataProviderTests
         var provider = new TestProvider("test", [Bar(60_000)]);
         await using var exchange = new ExchangeService(providers: [provider]);
         await exchange.GetCandlesAsync("test", "TESTF", "1m", null, 1, Ct);
+
         Assert.Equal(new InstrumentKey("MOEX", "futures", "RFUD", "TESTF"),
             Assert.Single(provider.Requests).Instrument);
     }
@@ -135,6 +148,7 @@ public sealed class MarketDataProviderTests
         using var vm = new MainWindowViewModel(new DatabaseService(), new DataProvider(exchange), exchange,
             data, new MetricsController(exchange));
         await vm.StartAsync();
+
         Assert.Equal("10m", vm.SelectedTimeframe);
         Assert.Equal(TimeSpan.FromMinutes(10), new ChartController().ParseTimeframe(vm.SelectedTimeframe));
         Assert.False(MarketCatalog.TryGetTimeframe("1M", out _));
@@ -143,19 +157,20 @@ public sealed class MarketDataProviderTests
     private sealed class TestProvider(string id, Candle[] history, IReadOnlyList<string>? timeframes = null) : IMarketDataProvider
     {
         public ExchangeDefinition Definition { get; } = new(id, id, "", true, timeframes ?? ["1m", "1d"], "test", "MOEX");
-        public Instrument Instrument { get; } = new(new("MOEX", "futures", "RFUD", "TESTF"), "TESTF", "Test future", "RUB");
+        public TradingInstrument Instrument { get; } = new(new("MOEX", "futures", "RFUD", "TESTF"), "TESTF", "Test future", "RUB");
         public ConcurrentQueue<(InstrumentKey Instrument, DateTimeOffset? Before, int Limit)> Requests { get; } = new();
         public Channel<CandleUpdate> Updates { get; } = Channel.CreateUnbounded<CandleUpdate>();
         public TaskCompletionSource StreamStopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<IReadOnlyList<Instrument>> GetInstrumentsAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<Instrument>>([Instrument]);
+        public Task<IReadOnlyList<TradingInstrument>> GetInstrumentsAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<TradingInstrument>>([Instrument]);
 
         public Task<Candle[]> GetCandlesAsync(InstrumentKey instrument, string timeframe,
             DateTimeOffset? beforeExclusive, int limit, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
             Requests.Enqueue((instrument, beforeExclusive, limit));
+
             return Task.FromResult(history.Where(c => !beforeExclusive.HasValue || c.Timestamp < beforeExclusive.Value.ToUnixTimeMilliseconds())
                 .OrderBy(c => c.Timestamp).TakeLast(limit).ToArray());
         }
@@ -170,6 +185,11 @@ public sealed class MarketDataProviderTests
             finally { StreamStopped.TrySetResult(); }
         }
 
-        public ValueTask DisposeAsync() { Updates.Writer.TryComplete(); return ValueTask.CompletedTask; }
+        public ValueTask DisposeAsync()
+        {
+            Updates.Writer.TryComplete();
+
+            return ValueTask.CompletedTask;
+        }
     }
 }

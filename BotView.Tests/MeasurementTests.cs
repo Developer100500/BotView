@@ -23,6 +23,7 @@ public sealed class MeasurementTests
     public void CalculatesPriceAndPercent(double start, double end, double delta, double percent, bool falling)
     {
         var result = MeasurementMath.Calculate(new(Origin, start), new(Origin.AddMinutes(5), end), CreateSeries().GetSnapshot());
+
         Assert.Equal(delta, result.PriceDifference, 10);
         Assert.Equal(percent, result.Percent!.Value, 8);
         Assert.Equal(falling, result.IsFalling);
@@ -37,12 +38,14 @@ public sealed class MeasurementTests
         var snapshot = CreateSeries().GetSnapshot();
         var forward = MeasurementMath.Calculate(new(Origin.AddMinutes(1), 100), new(Origin.AddMinutes(5), 90), snapshot);
         var reverse = MeasurementMath.Calculate(new(Origin.AddMinutes(5), 100), new(Origin.AddMinutes(1), 110), snapshot);
+
         Assert.Equal(1, forward.Bars);
         Assert.Equal(1, reverse.Bars);
         Assert.Equal(TimeSpan.FromMinutes(4), reverse.Duration);
         Assert.True(forward.IsFalling);
         Assert.False(reverse.IsFalling);
         var same = MeasurementMath.Calculate(new(Origin, 0), new(Origin, 10), snapshot);
+
         Assert.Null(same.Percent);
         Assert.Contains("—", same.PriceText);
         Assert.Equal(0, same.Bars);
@@ -54,6 +57,7 @@ public sealed class MeasurementTests
     public void SnapsToNearestCandleWithEarlierTiesAndClampedEdges()
     {
         var snapshot = CreateSeries().GetSnapshot();
+
         Assert.Equal(0, MeasurementMath.FindNearest(snapshot, Origin.AddDays(-1)));
         Assert.Equal(0, MeasurementMath.FindNearest(snapshot, Origin.AddSeconds(30)));
         Assert.Equal(1, MeasurementMath.FindNearest(snapshot, Origin.AddMinutes(3)));
@@ -77,23 +81,29 @@ public sealed class MeasurementTests
         var state = new ChartMeasurement();
         state.Arm();
         state.Click(new(Origin.AddSeconds(30), 101.23), series.GetSnapshot());
+
         Assert.Equal(MeasurementPhase.Measuring, state.Phase);
         Assert.Equal(Origin, state.Start!.Value.time);
         Assert.Equal(101.23, state.Start.Value.price);
         state.Move(new(Origin.AddMinutes(5), 110), series.GetSnapshot());
+
         Assert.Equal(110, state.End!.Value.price);
         state.Click(new(Origin.AddMinutes(5), 112), series.GetSnapshot());
         state.Move(new(Origin, 50), series.GetSnapshot());
+
         Assert.Equal(MeasurementPhase.Completed, state.Phase);
         Assert.Equal(112, state.End.Value.price);
         series.PrependHistory(new[] { Candle(-1) });
+
         Assert.Equal(Origin, state.Start.Value.time);
         Assert.Equal(2, MeasurementMath.Calculate(state.Start.Value, state.End.Value, series.GetSnapshot()).Bars);
         state.Click(new(Origin, 50), series.GetSnapshot());
+
         Assert.Equal(MeasurementPhase.Idle, state.Phase);
         Assert.Null(state.Start);
         state.Arm();
         state.Click(new(Origin, 100), new CandleSeries().GetSnapshot());
+
         Assert.Equal(MeasurementPhase.Armed, state.Phase);
     }
 
@@ -107,6 +117,7 @@ public sealed class MeasurementTests
         view.UpdateLayout();
         view.SetSeries(CreateSeries(), "1m");
         view.BeginToolCreation(TechnicalAnalysisToolType.Measure);
+
         Assert.Equal(TechnicalAnalysisToolType.Measure, view.Controller.ActiveToolType);
         Assert.True(view.Controller.HandleMeasurementClick(new Point(780, 200)).Handled); // Price scale: ignored.
         Assert.True(view.Controller.HandleMeasurementMove(new Point(400, 100)).Handled);
@@ -120,13 +131,16 @@ public sealed class MeasurementTests
         Assert.Equal(0, view.GetTechnicalAnalysisManager().Count);
         view.BeginToolCreation(TechnicalAnalysisToolType.Measure);
         view.PressEscape();
+
         Assert.False(view.Controller.HandleMeasurementClick(new Point(500, 200)).Handled);
         view.BeginToolCreation(TechnicalAnalysisToolType.Measure);
         view.BeginToolCreation(TechnicalAnalysisToolType.TrendLine);
+
         Assert.Equal(TechnicalAnalysisToolType.TrendLine, view.Controller.ActiveToolType);
         Assert.False(view.Controller.HandleMeasurementClick(new Point(500, 200)).Handled);
         view.BeginToolCreation(TechnicalAnalysisToolType.Measure);
         view.SetSeries(CreateSeries(), "5m");
+
         Assert.False(view.Controller.HandleMeasurementClick(new Point(500, 200)).Handled);
     });
 
@@ -138,9 +152,15 @@ public sealed class MeasurementTests
     {
         var model = new ChartState
         {
-            Series = CreateSeries(), WorldOriginTime = Origin, WorldOriginPrice = 0, IsInitialized = true,
-            ChartWidth = 700, ChartHeight = 380, Timeframe = "1m",
-            TimeRangeInViewport = TimeSpan.FromMinutes(8), PriceRangeInViewport = 40,
+            Series = CreateSeries(),
+            WorldOriginTime = Origin,
+            WorldOriginPrice = 0,
+            IsInitialized = true,
+            ChartWidth = 700,
+            ChartHeight = 380,
+            Timeframe = "1m",
+            TimeRangeInViewport = TimeSpan.FromMinutes(8),
+            PriceRangeInViewport = 40,
             CameraPosition = new Coordinates(150, 110)
         };
         var controller = new ChartController(model);
@@ -150,19 +170,25 @@ public sealed class MeasurementTests
         model.Interaction.Measurement.Click(new(Origin.AddMinutes(5), falling ? 100 : 120), model.Series.GetSnapshot());
         var renderer = new ChartRenderer();
         var visual = new DrawingVisual();
+
         using (var drawing = visual.RenderOpen()) renderer.Render(drawing, controller.PrepareRenderFrame());
+
         var bitmap = new RenderTargetBitmap(800, 430, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);
         var pixels = new byte[800 * 430 * 4];
         bitmap.CopyPixels(pixels, 800 * 4, 0);
         int colored = 0;
+
         for (int i = 0; i < pixels.Length; i += 4)
         {
             if (falling ? pixels[i + 2] == 242 && pixels[i + 1] == 54 && pixels[i] == 69
-                : pixels[i + 2] == 41 && pixels[i + 1] == 98 && pixels[i] == 255) colored++;
+                : pixels[i + 2] == 41 && pixels[i + 1] == 98 && pixels[i] == 255)
+                colored++;
         }
+
         Assert.True(colored > 100, "Measurement card and arrows were not rendered.");
         var destination = Environment.GetEnvironmentVariable("BOTVIEW_MEASUREMENT_PREVIEW");
+
         if (destination != null)
         {
             var encoder = new PngBitmapEncoder();
@@ -170,11 +196,14 @@ public sealed class MeasurementTests
             using var file = File.Create(Path.Combine(destination, falling ? "measurement-fall.png" : "measurement-rise.png"));
             encoder.Save(file);
         }
+
         var original = model.Interaction.Measurement.Start;
         model.TimeRangeInViewport = TimeSpan.FromMinutes(12);
         model.ChartWidth = 600;
         controller.UpdateViewportFromCamera();
+
         using (var drawing = visual.RenderOpen()) renderer.Render(drawing, controller.PrepareRenderFrame());
+
         Assert.Equal(original, model.Interaction.Measurement.Start);
     });
 
@@ -185,6 +214,7 @@ public sealed class MeasurementTests
     public void CardStaysInsidePaneAtEdges(bool falling)
     {
         var pane = new Rect(10, 20, 700, 280);
+
         foreach (var area in new[] { new Rect(-100, -100, 200, 180), new Rect(680, 290, 200, 200) })
             Assert.True(pane.Contains(ChartRenderer.GetMeasurementCardRect(area, pane, new Size(210, 50), falling)));
     }
@@ -194,6 +224,7 @@ public sealed class MeasurementTests
     {
         var series = new CandleSeries();
         series.LoadInitial(new[] { Candle(0), Candle(1), Candle(5) });
+
         return series;
     }
 
@@ -211,6 +242,7 @@ public sealed class MeasurementTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+
         Assert.True(thread.Join(TimeSpan.FromSeconds(10)), "WPF test did not finish.");
         Assert.Null(error);
     }
@@ -219,13 +251,16 @@ public sealed class MeasurementTests
     {
         /// <summary>Routes Escape through the WPF view to verify that it clears controller interaction.</summary>
         public void PressEscape() => OnKeyDown(new KeyEventArgs(Keyboard.PrimaryDevice,
-            new FakePresentationSource(), 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
+            new FakePresentationSource(), 0, Key.Escape)
+        { RoutedEvent = Keyboard.KeyDownEvent });
     }
 
     private sealed class FakePresentationSource : PresentationSource
     {
         public override Visual RootVisual { get; set; } = null!;
+
         public override bool IsDisposed => false;
+
         /// <summary>Returns no composition target for the keyboard-event fixture.</summary>
         protected override CompositionTarget GetCompositionTargetCore() => null!;
     }

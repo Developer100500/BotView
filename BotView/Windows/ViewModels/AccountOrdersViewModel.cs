@@ -32,13 +32,35 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
 
     public TradingAccountProfile Profile { get; }
     public InstrumentKey Instrument { get; }
+
     public string Title => $"Orders · {Instrument.SecurityId} · {Profile.Name} · {Profile.Exchange} · {Profile.Market} · {Network}";
-    public string Network => Profile.Exchange == "quik" ? "QUIK · read only" : Profile.Environment == TradingEnvironment.Testnet ? "Testnet" : "MAINNET · live trading";
+
+    public string Network
+    {
+        get
+        {
+            if (Profile.Exchange == "quik")
+                return "QUIK · read only";
+
+            return Profile.Environment == TradingEnvironment.Testnet ? "Testnet" : "MAINNET · live trading";
+        }
+    }
+
     public string ContextText => $"{Profile.Name} · {Profile.Exchange} · {Profile.Market} · {Network} · {Instrument.SecurityId}";
-    public string AccountIdentity => _session?.Account.AccountId is { } id
-        ? id.StartsWith("key:", StringComparison.Ordinal) ? "Account verified by this API key" : id
-        : "";
+
+    public string AccountIdentity
+    {
+        get
+        {
+            if (_session?.Account.AccountId is not { } id)
+                return "";
+
+            return id.StartsWith("key:", StringComparison.Ordinal) ? "Account verified by this API key" : id;
+        }
+    }
+
     public string ConnectionStatus => _binding ? "Connecting account…" : _session?.Current.Message ?? _status;
+
     public string OperationStatus { get; private set; } = "";
     public IReadOnlyList<OrderSnapshot> Orders { get; private set; } = [];
     public IReadOnlyList<ExecutionSnapshot> Executions { get; private set; } = [];
@@ -46,7 +68,9 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand CancelAllCommand { get; }
     public RelayCommand ReconnectCommand { get; }
     public Func<CancelBatch, Task<bool>>? ConfirmCancelAllAsync { get; set; }
+
     private bool CanCancel => Profile.Exchange != "quik" && !_disposed && !_busy && !_binding && _session?.Current.Connected == true && _revision == _manager.Revision;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>Preserves selection by exchange reference when periodic snapshots replace row objects.</summary>
@@ -63,7 +87,8 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Rebinds only the original profile after key changes; never substitutes another account.</summary>
     public async Task BindAsync()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
 
         var generation = ++_generation;
         _revision = _manager.Revision;
@@ -78,9 +103,11 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
         try
         {
             var current = _manager.Settings().Profiles.SingleOrDefault(p => p.Id == Profile.Id);
+
             if (current is null || current.Exchange != Profile.Exchange || current.Environment != Profile.Environment || current.Market != Profile.Market)
             {
                 _status = "The original account profile is unavailable or its connection settings changed.";
+
                 return;
             }
 
@@ -95,7 +122,8 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (!_disposed && generation == _generation) _status = TradingErrorText.FromException(ex);
+            if (!_disposed && generation == _generation)
+                _status = TradingErrorText.FromException(ex);
         }
         finally
         {
@@ -110,10 +138,13 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Reads shared state on the UI timer, independent of any public order-book window.</summary>
     public void Refresh()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
+
         if (_revision != _manager.Revision)
         {
             _ = BindAsync();
+
             return;
         }
 
@@ -124,13 +155,16 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
             var orders = state.Orders.Where(o => o.Reference.Instrument == Instrument)
                 .OrderBy(o => TradingAccountSession.Terminal(o.State)).ThenByDescending(o => o.UpdatedAt).ToArray();
             var executions = state.Executions.Where(e => e.Order.Instrument == Instrument).Take(100).ToArray();
+
             if (!Orders.SequenceEqual(orders))
             {
                 Orders = orders;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Orders)));
             }
 
-            if (!Executions.SequenceEqual(executions)) Executions = executions;
+            if (!Executions.SequenceEqual(executions))
+                Executions = executions;
+
             _selectedOrder = Orders.FirstOrDefault(o => o.Reference == selected);
         }
 
@@ -140,7 +174,8 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Cancels one fixed reference and keeps the shared session alive when this view closes.</summary>
     internal async Task CancelSelectedAsync()
     {
-        if (!CanCancel || _session is not { } session || SelectedOrder is not { } order || TradingAccountSession.Terminal(order.State)) return;
+        if (!CanCancel || _session is not { } session || SelectedOrder is not { } order || TradingAccountSession.Terminal(order.State))
+            return;
 
         var generation = _generation;
         _busy = true;
@@ -149,12 +184,14 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
         try
         {
             var result = await Task.Run(() => session.CancelOrderAsync(order.Reference, _token), _token);
+
             if (!_disposed && generation == _generation)
                 OperationStatus = $"Cancel {order.Reference.ExchangeOrderId}: {result.State} {result.StatusReason}";
         }
         catch (Exception ex)
         {
-            if (!_disposed && generation == _generation) OperationStatus = TradingErrorText.FromException(ex);
+            if (!_disposed && generation == _generation)
+                OperationStatus = TradingErrorText.FromException(ex);
         }
         finally
         {
@@ -166,7 +203,8 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Confirms a frozen list with this window's account and cancels exactly those exchange IDs.</summary>
     internal async Task CancelAllAsync()
     {
-        if (!CanCancel || _session is not { } session || ConfirmCancelAllAsync is null) return;
+        if (!CanCancel || _session is not { } session || ConfirmCancelAllAsync is null)
+            return;
 
         var generation = _generation;
         var revision = _revision;
@@ -176,15 +214,21 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
         try
         {
             var batch = await Task.Run(() => session.PrepareCancelAllAsync(Instrument, _token), _token);
-            if (_disposed || generation != _generation || revision != _manager.Revision || !await ConfirmCancelAllAsync(batch)) return;
-            if (_disposed || generation != _generation || revision != _manager.Revision) return;
+
+            if (_disposed || generation != _generation || revision != _manager.Revision || !await ConfirmCancelAllAsync(batch))
+                return;
+            if (_disposed || generation != _generation || revision != _manager.Revision)
+                return;
 
             var results = await Task.Run(() => session.CancelBatchAsync(batch, _token), _token);
-            if (!_disposed && generation == _generation) OperationStatus = string.Join("; ", results);
+
+            if (!_disposed && generation == _generation)
+                OperationStatus = string.Join("; ", results);
         }
         catch (Exception ex)
         {
-            if (!_disposed && generation == _generation) OperationStatus = TradingErrorText.FromException(ex);
+            if (!_disposed && generation == _generation)
+                OperationStatus = TradingErrorText.FromException(ex);
         }
         finally
         {
@@ -205,7 +249,8 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Stops this view's work without disposing the shared session or canceling exchange orders.</summary>
     public void Dispose()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
 
         _disposed = true;
         ++_generation;

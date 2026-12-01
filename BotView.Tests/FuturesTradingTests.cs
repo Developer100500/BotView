@@ -33,18 +33,22 @@ public sealed class FuturesTradingTests
                 Assert.Equal(new[] { "Long", "Short" }, viewModel.PositionTargets);
                 Assert.Equal("Long", viewModel.PositionTarget);
                 viewModel.PositionTarget = "Auto";
+
                 Assert.Equal("Long", viewModel.PositionTarget);
                 viewModel.PositionTarget = "Short";
+
                 Assert.Equal("Short", viewModel.PositionTarget);
                 Assert.Contains("contracts", viewModel.QuantityHeader);
                 Assert.Contains("USDT", viewModel.QuoteHeader);
                 Assert.False(viewModel.CanTrade);
                 Assert.True(((System.Windows.FrameworkElement)window.FindName("PriceInput")).ActualWidth > 80);
                 var actions = (System.Windows.FrameworkElement)window.FindName("TradeActions");
+
                 Assert.True(actions.TransformToAncestor(content).Transform(new System.Windows.Point(0, actions.ActualHeight)).Y <= 440);
 
                 var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(320, 440, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
                 bitmap.Render(content);
+
                 if (Environment.GetEnvironmentVariable("BOTVIEW_FUTURES_PREVIEW") is { Length: > 0 } path)
                 {
                     var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
@@ -64,7 +68,9 @@ public sealed class FuturesTradingTests
 
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+
         Assert.True(thread.Join(TimeSpan.FromSeconds(10)));
+
         if (failure is not null)
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
@@ -77,11 +83,13 @@ public sealed class FuturesTradingTests
     {
         var legacy = System.Text.Json.JsonSerializer.Deserialize<TradingAccountProfile>(
             "{\"Id\":\"00000000-0000-0000-0000-000000000001\",\"Name\":\"Legacy\",\"Exchange\":\"binance\",\"Environment\":0}")!;
+
         Assert.Equal(TradingMarket.CryptoSpot, legacy.Market);
         var profile = legacy with { Market = TradingMarket.UsdtFutures };
         var path = Path.Combine(AppContext.BaseDirectory, "futures-" + Guid.NewGuid().ToString("N"), "profiles.json");
         var store = new TradingAccountStore(path);
         store.Save(new([profile], new Dictionary<string, Guid> { ["binance"] = profile.Id }));
+
         Assert.Equal(TradingMarket.UsdtFutures, store.Load().Profiles.Single().Market);
     }
 }

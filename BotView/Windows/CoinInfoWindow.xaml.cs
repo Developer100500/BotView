@@ -22,7 +22,10 @@ public partial class CoinInfoWindow : Window
     private void OpenLink(object sender, RequestNavigateEventArgs e)
     {
         e.Handled = true;
-        if (!CoinGeckoInfoProvider.IsWebUrl(e.Uri?.AbsoluteUri)) return;
+
+        if (!CoinGeckoInfoProvider.IsWebUrl(e.Uri?.AbsoluteUri))
+            return;
+
         try { Process.Start(new ProcessStartInfo(e.Uri!.AbsoluteUri) { UseShellExecute = true }); }
         catch (Exception ex)
         {

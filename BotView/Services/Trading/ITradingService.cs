@@ -11,7 +11,7 @@ public interface ITradingService : IAsyncDisposable
     bool CanExecuteTrades => true;
 
     /// <summary>Loads native units and precision metadata for the selected listing.</summary>
-    Task<Instrument> FetchInstrumentAsync(InstrumentKey instrument, CancellationToken ct = default);
+    Task<TradingInstrument> FetchInstrumentAsync(InstrumentKey instrument, CancellationToken ct = default);
 
     /// <summary>Formats native order quantity with the provider's precision rules.</summary>
     decimal AmountToPrecision(InstrumentKey instrument, decimal quantity);

@@ -28,6 +28,7 @@ public sealed class WindowsCredentialStore : ICredentialStore, ICredentialNotifi
     public bool Contains(Guid profileId)
     {
         using var credentials = Read(profileId);
+
         return credentials is not null;
     }
 
@@ -41,6 +42,7 @@ public sealed class WindowsCredentialStore : ICredentialStore, ICredentialNotifi
             if (!CredRead(GetTargetName(profileId), GenericCredential, 0, out var pointer))
             {
                 var error = Marshal.GetLastWin32Error();
+
                 if (error == ErrorNotFound)
                 {
                     return null;
@@ -55,6 +57,7 @@ public sealed class WindowsCredentialStore : ICredentialStore, ICredentialNotifi
             try
             {
                 native = Marshal.PtrToStructure<NativeCredential>(pointer);
+
                 if (native.CredentialBlob == IntPtr.Zero || native.CredentialBlobSize <= HeaderSize
                     || native.CredentialBlobSize > MaximumBlobSize)
                 {
@@ -63,6 +66,7 @@ public sealed class WindowsCredentialStore : ICredentialStore, ICredentialNotifi
 
                 blob = new byte[(int)native.CredentialBlobSize];
                 Marshal.Copy(native.CredentialBlob, blob, 0, blob.Length);
+
                 return Decode(blob);
             }
             finally
@@ -131,6 +135,7 @@ public sealed class WindowsCredentialStore : ICredentialStore, ICredentialNotifi
             if (!CredDelete(GetTargetName(profileId), GenericCredential, 0))
             {
                 var error = Marshal.GetLastWin32Error();
+
                 if (error != ErrorNotFound)
                 {
                     throw new Win32Exception(error, "Could not delete exchange keys from Windows Credential Manager.");
@@ -183,11 +188,13 @@ public sealed class WindowsCredentialStore : ICredentialStore, ICredentialNotifi
             BinaryPrimitives.WriteInt32LittleEndian(blob.AsSpan(4), keyLength);
             KeyEncoding.GetBytes(apiKey.AsSpan(), blob.AsSpan(HeaderSize, keyLength));
             KeyEncoding.GetBytes(secret.AsSpan(), blob.AsSpan(HeaderSize + keyLength));
+
             return blob;
         }
         catch
         {
             CryptographicOperations.ZeroMemory(blob);
+
             throw;
         }
     }

@@ -1,6 +1,7 @@
 namespace BotView.Models;
 
 public enum OrderQuantityCurrency { Base, Quote }
+
 public enum TradingStream { Orders, MyTrades, Balance }
 
 /// <summary>Current display state; no local intentions, reservations or durable operation state.</summary>

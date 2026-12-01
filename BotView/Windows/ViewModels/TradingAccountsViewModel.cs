@@ -4,6 +4,7 @@ using BotView.Services;
 using BotView.Models;
 using BotView.Configuration;
 using BotView.Services.Integrations.Quik;
+using System.Diagnostics;
 
 namespace BotView.ViewModels;
 
@@ -29,29 +30,80 @@ public sealed class TradingAccountItem : INotifyPropertyChanged
         HasCredentials = hasCredentials;
         IsActive = profile.Environment == TradingEnvironment.Testnet;
     }
+
     public TradingAccountProfile Profile { get; private set; }
     public bool HasCredentials { get; private set; }
     public bool IsActive { get; private set; }
     public bool IsChecking { get; private set; }
     public AccountVerificationResult? Result { get; private set; }
+
     public string DisplayName => Profile.DisplayName;
-    public string EnvironmentText => Profile.Exchange == "quik" ? "Терминал QUIK · чтение" : Profile.Environment == TradingEnvironment.Testnet ? "Testnet" : "Mainnet";
-    public string Status => IsChecking ? "Verifying…" : !HasCredentials && Profile.Exchange != "quik" ? "Keys required"
-        : Result is null ? "Not verified" : Result.Connected ? "Connected" : "Error";
+
+    public string EnvironmentText
+    {
+        get
+        {
+            if (Profile.Exchange == "quik")
+                return "Терминал QUIK · чтение";
+
+            return Profile.Environment == TradingEnvironment.Testnet ? "Testnet" : "Mainnet";
+        }
+    }
+
+    public string Status
+    {
+        get
+        {
+            if (IsChecking)
+                return "Verifying…";
+
+            if (!HasCredentials && Profile.Exchange != "quik")
+                return "Keys required";
+
+            if (Result is null)
+                return "Not verified";
+
+            return Result.Connected ? "Connected" : "Error";
+        }
+    }
+
     public string ActiveText => IsActive ? "Selected for exchange" : "";
+
     public string PermissionText => $"Trading: {Permission(Result?.Permissions.CanTrade)} · Withdrawals: {Permission(Result?.Permissions.CanWithdraw)}";
+
     public event PropertyChangedEventHandler? PropertyChanged;
+
     private static string Permission(bool? value) => value switch { true => "allowed", false => "denied", _ => "unknown" };
+
     internal void Update(TradingAccountProfile profile, bool hasCredentials, bool reset)
     {
         Profile = profile;
         HasCredentials = hasCredentials;
-        if (reset) Result = null;
+
+        if (reset)
+            Result = null;
+
         Notify();
     }
-    internal void SetActive(bool active) { IsActive = active; Notify(); }
-    internal void SetChecking(bool checking) { IsChecking = checking; Notify(); }
-    internal void SetResult(AccountVerificationResult result) { Result = result; Notify(); }
+
+    internal void SetActive(bool active)
+    {
+        IsActive = active;
+        Notify();
+    }
+
+    internal void SetChecking(bool checking)
+    {
+        IsChecking = checking;
+        Notify();
+    }
+
+    internal void SetResult(AccountVerificationResult result)
+    {
+        Result = result;
+        Notify();
+    }
+
     private void Notify() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
 }
 
@@ -94,6 +146,7 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
                 _ => !_disposed && _request is null && (_selected?.HasCredentials == true || _selected?.Profile.Exchange == "quik"));
         LoadQuikAccountDetailsCommand = new RelayCommand(_ => LoadQuikAccountDetailsAsync(), _ => IsQuik && !IsBusy);
         CancelCommand = new RelayCommand(_ => CancelVerification(), _ => IsBusy);
+
         try
         {
             var settings = _store.Load();
@@ -105,6 +158,7 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
                 item.SetActive(_active.GetValueOrDefault(profile.Exchange) == profile.Id);
                 Profiles.Add(item);
             }
+
             SelectedAccount = Profiles.FirstOrDefault();
         }
         catch (Exception)
@@ -120,12 +174,15 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
         new(TradingEnvironment.Testnet, "Testnet"),
         new(TradingEnvironment.Production, "Mainnet")
     ];
+
     public TradingAccountItem? SelectedAccount
     {
         get => _selected;
         set
         {
-            if (ReferenceEquals(_selected, value)) return;
+            if (ReferenceEquals(_selected, value))
+                return;
+
             CancelVerification();
             _selected = value;
             _name = value?.Profile.Name ?? "";
@@ -133,6 +190,7 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
             _environment = value?.Profile.Environment ?? TradingEnvironment.Testnet;
             _market = value?.Profile.Market ?? TradingMarket.CryptoSpot;
             AvailableQuikAccountDetails.Clear();
+
             if (value?.Profile.Quik is { } route)
             {
                 _quikHost = route.Host;
@@ -143,22 +201,37 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
                 AvailableQuikAccountDetails.Add(_selectedQuikAccountDetails);
             }
             else _selectedQuikAccountDetails = null;
+
             ResetEditor();
             _message = value is null ? "New account profile." : value.Result?.Message ?? "Profile selected. Verify the connection manually.";
             Notify();
         }
     }
+
     /// <summary>The name of the account profile.</summary>
-    public string Name { get => _name; set { _name = value; Notify(); } }
+    public string Name
+    {
+        get => _name; set
+        {
+            _name = value;
+            Notify();
+        }
+    }
+
     public string Exchange
     {
         get => _exchange;
         set
         {
-            if (!IsNewProfile || !Exchanges.Any(e => e.Id == value)) return;
+            if (!IsNewProfile || !Exchanges.Any(e => e.Id == value))
+                return;
+
             _exchange = value;
             _market = IsQuik ? TradingMarket.MoexShares : TradingMarket.CryptoSpot;
-            if (IsQuik) _environment = TradingEnvironment.Production;
+
+            if (IsQuik)
+                _environment = TradingEnvironment.Production;
+
             if (IsQuik)
             {
                 try
@@ -170,9 +243,11 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
                 }
                 catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or System.Text.Json.JsonException) { }
             }
+
             Notify();
         }
     }
+
     /// <summary>The environment to apply when the new or existing profile is saved.</summary>
     public TradingEnvironment Environment
     {
@@ -186,8 +261,11 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
             }
         }
     }
+
     private TradingMarket _market;
+
     public TradingMarket[] Markets => IsQuik ? [TradingMarket.MoexShares, TradingMarket.MoexFutures] : [TradingMarket.CryptoSpot, TradingMarket.UsdtFutures];
+
     /// <summary>The market to apply when the new or existing profile is saved.</summary>
     public TradingMarket Market
     {
@@ -203,18 +281,39 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
     }
 
     public bool IsNewProfile => _selected is null;
+
     public bool IsQuik => Exchange == "quik";
+
     public bool UsesApiKeys => !IsQuik;
+
     public ObservableCollection<QuikAccountDetails> AvailableQuikAccountDetails { get; } = [];
     public RelayCommand LoadQuikAccountDetailsCommand { get; }
-    public string QuikHost { get => _quikHost; set { if (_quikHost == value) return; _accountDetailsRequest?.Cancel(); _quikHost = value; _selectedQuikAccountDetails = null; AvailableQuikAccountDetails.Clear(); Notify(); } }
+
+    public string QuikHost
+    {
+        get => _quikHost; set
+        {
+            if (_quikHost == value)
+                return;
+
+            _accountDetailsRequest?.Cancel();
+            _quikHost = value;
+            _selectedQuikAccountDetails = null;
+            AvailableQuikAccountDetails.Clear();
+            Notify();
+        }
+    }
+
     public int QuikPort => _quikPort;
+
     public string QuikPortText
     {
         get => _quikPortText;
         set
         {
-            if (_quikPortText == value) return;
+            if (_quikPortText == value)
+                return;
+
             _accountDetailsRequest?.Cancel();
             _quikPortText = value;
             _quikPort = int.TryParse(value, out var port) ? port : 0;
@@ -223,22 +322,63 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
             Notify();
         }
     }
-    public QuikAccountDetails? SelectedQuikAccountDetails { get => _selectedQuikAccountDetails; set { _selectedQuikAccountDetails = value; Notify(); } }
+
+    public QuikAccountDetails? SelectedQuikAccountDetails
+    {
+        get => _selectedQuikAccountDetails; set
+        {
+            _selectedQuikAccountDetails = value;
+            Notify();
+        }
+    }
+
     public bool IsBusy => _request is not null || _accountDetailsRequest is not null;
-    public bool CanSave => !_disposed && _storageAvailable && !IsBusy && !string.IsNullOrWhiteSpace(Name)
-        && (IsQuik ? !string.IsNullOrWhiteSpace(QuikHost) && QuikPort is >= 1 and <= 65534 && SelectedQuikAccountDetails is not null &&
-            SelectedQuikAccountDetails.Classes.Contains(Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR", StringComparison.Ordinal)
-            : IsNewProfile ? _hasCompleteCredentials : !_hasCredentialInput || _hasCompleteCredentials);
+
+    public bool CanSave
+    {
+        get
+        {
+            if (_disposed || !_storageAvailable || IsBusy || string.IsNullOrWhiteSpace(Name))
+                return false;
+
+            if (IsQuik)
+            {
+                return !string.IsNullOrWhiteSpace(QuikHost)
+                    && QuikPort is >= 1 and <= 65534
+                    && SelectedQuikAccountDetails is not null
+                    && SelectedQuikAccountDetails.Classes.Contains(
+                        Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR",
+                        StringComparison.Ordinal);
+            }
+
+            return IsNewProfile ? _hasCompleteCredentials : !_hasCredentialInput || _hasCompleteCredentials;
+        }
+    }
+
     private bool CanModifySelected => !_disposed && _storageAvailable && !IsBusy && _selected is not null;
+
     public bool CanReplaceCredentials => !IsQuik && !_disposed && !IsBusy && _selected is not null;
+
     public string Message => _message;
-    public string CredentialStatus => IsQuik ? "QUIK: ключи не нужны. Выберите счёт и вид лимитов; доступ только на чтение."
-        : _selected?.HasCredentials == true
-        ? "Keys are saved. Enter both values to replace them."
-        : "Enter the API key and secret to save them.";
+
+    public string CredentialStatus
+    {
+        get
+        {
+            if (IsQuik)
+                return "QUIK: ключи не нужны. Выберите счёт и вид лимитов; доступ только на чтение.";
+
+            return _selected?.HasCredentials == true
+                ? "Keys are saved. Enter both values to replace them."
+                : "Enter the API key and secret to save them.";
+        }
+    }
+
     public string SelectedPermissions => _selected?.PermissionText ?? "Trading: unknown · Withdrawals: unknown";
+
     public string WithdrawalNotice => _selected?.Result?.Permissions.CanWithdraw == true
         ? "This key has withdrawal permission. Create a separate key without this permission for trading." : "";
+
     public RelayCommand NewCommand { get; }
     public RelayCommand DeleteCommand { get; }
     public RelayCommand ActivateCommand { get; }
@@ -255,22 +395,41 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
         var port = QuikPort;
         _accountDetailsRequest = request;
         Notify();
+
         try
         {
             await using var client = new QuikTradingService(new QuikConnectionOptions { Host = host, Port = port });
-            if (!await client.ConnectedAsync(request.Token)) throw new InvalidOperationException("QUIK не подключён к брокеру.");
+
+            if (!await client.ConnectedAsync(request.Token))
+                throw new InvalidOperationException("QUIK не подключён к брокеру.");
+
             var accountDetails = await client.DiscoverAccountDetailsAsync(request.Token);
-            if (_disposed || request.IsCancellationRequested || !IsQuik || host != QuikHost.Trim() || port != QuikPort) return;
+
+            if (_disposed || request.IsCancellationRequested || !IsQuik || host != QuikHost.Trim() || port != QuikPort)
+            {
+                Debug.WriteLine("Error at loading QUIK account details in LoadQuikAccountDetailsAsync()");
+
+                return;
+            }
+
             AvailableQuikAccountDetails.Clear();
             _selectedQuikAccountDetails = null;
+
             foreach (var details in accountDetails)
                 AvailableQuikAccountDetails.Add(details);
 
-            _message = accountDetails.Count == 0 ? "QUIK не вернул реквизиты торговых счетов." : "Выберите фирму, счёт, клиентский код и вид лимитов.";
+            _message = accountDetails.Count == 0 ? "QUIK не вернул реквизиты торговых счетов."
+                                                 : "Выберите фирму, счёт, клиентский код и вид лимитов.";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex) { if (!_disposed) _message = $"QUIK: {ex.Message}"; }
-        finally { _accountDetailsRequest = null; if (!_disposed) Notify(); }
+        finally
+        {
+            _accountDetailsRequest = null;
+
+            if (!_disposed)
+                Notify();
+        }
     }
 
     public void SetCredentialInputState(bool hasAny, bool complete)
@@ -289,14 +448,18 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
     ///<summary> Creates a new account profile and resets the editor.</summary>
     public void BeginNew()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
+
         CancelVerification();
+
         _selected = null;
         _name = "";
         _exchange = "binance";
         _environment = TradingEnvironment.Testnet;
         _market = TradingMarket.CryptoSpot;
         _message = "New account profile.";
+
         ResetEditor();
         Notify();
     }
@@ -305,7 +468,8 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
     /// it is never stored in the view model. Saves the profile to storage.</summary>
     public void Save(AccountCredentials? replacement)
     {
-        if (!CanSave || !IsQuik && (IsNewProfile && replacement is null || _hasCredentialInput && replacement is null)) return;
+        if (!CanSave || !IsQuik && (IsNewProfile && replacement is null || _hasCredentialInput && replacement is null))
+            return;
 
         var quik = IsQuik ? new QuikAccountOptions(QuikHost.Trim(), QuikPort, SelectedQuikAccountDetails!.Firm, SelectedQuikAccountDetails.Client,
             SelectedQuikAccountDetails.Account, SelectedQuikAccountDetails.LimitKind) : null;
@@ -317,7 +481,8 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
             : new TradingAccountProfile(Guid.NewGuid(), Name.Trim(), Exchange, Environment, Market, quik);
         var profiles = Profiles.Select(p => p.Profile.Id == profile.Id ? profile : p.Profile).ToList();
 
-        if (_selected is null) profiles.Add(profile);
+        if (_selected is null)
+            profiles.Add(profile);
 
         try
         {
@@ -337,6 +502,7 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
             {
                 // Restore profile metadata when the credential provider rejects the write.
                 _store.Save(previousSettings);
+
                 throw;
             }
 
@@ -353,19 +519,26 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
                 _selected.Update(profile, hasCredentials, replacement is not null || connectionChanged);
                 ResetEditor();
             }
+
             _message = replacement is null ? "Profile saved." : "Profile and keys saved.";
         }
         catch (Exception) { _message = "Could not save the profile or keys. Check access to account settings and credential storage."; }
+
         Notify();
     }
 
     /// <summary>Removes profile keys and restores metadata if the credential provider rejects deletion.</summary>
     public void DeleteSelected()
     {
-        if (!CanModifySelected) return;
+        if (!CanModifySelected)
+            return;
+
         var item = _selected!;
         var active = new Dictionary<string, Guid>(_active);
-        if (active.GetValueOrDefault(item.Profile.Exchange) == item.Profile.Id) active.Remove(item.Profile.Exchange);
+
+        if (active.GetValueOrDefault(item.Profile.Exchange) == item.Profile.Id)
+            active.Remove(item.Profile.Exchange);
+
         try
         {
             var previousSettings = new TradingAccountsSettings(
@@ -375,11 +548,13 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
 
             try
             {
-                if (item.Profile.Exchange != "quik") _credentials.Delete(item.Profile.Id);
+                if (item.Profile.Exchange != "quik")
+                    _credentials.Delete(item.Profile.Id);
             }
             catch
             {
                 _store.Save(previousSettings);
+
                 throw;
             }
 
@@ -389,30 +564,38 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
             _message = "Profile and keys deleted.";
         }
         catch (Exception) { _message = "Could not delete the profile or keys. Check access to account settings and credential storage."; }
+
         Notify();
     }
 
     /// <summary> Selects the current account for the exchange. </summary>
     public void ActivateSelected()
     {
-        if (!CanModifySelected) return;
+        if (!CanModifySelected)
+            return;
+
         var profile = _selected!.Profile;
         var active = new Dictionary<string, Guid>(_active) { [profile.Exchange] = profile.Id };
+
         try
         {
             _store.Save(new(Profiles.Select(p => p.Profile).ToArray(), active));
             _active = active;
+
             foreach (var item in Profiles) item.SetActive(active.GetValueOrDefault(item.Profile.Exchange) == item.Profile.Id);
+
             _message = "Profile selected. New order books use this account's network.";
         }
         catch (Exception) { _message = "Could not save the selected account."; }
+
         Notify();
     }
 
     /// <summary>Loads saved keys and verifies access without exposing credential provider errors.</summary>
     public async Task VerifySelectedAsync()
     {
-        if (_disposed || _request is not null || _selected is null) return;
+        if (_disposed || _request is not null || _selected is null)
+            return;
 
         var item = _selected;
         AccountCredentials? credentials;
@@ -425,13 +608,18 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
         {
             _message = "Could not read saved keys. Check access to credential storage.";
             Notify();
+
             return;
         }
 
         using var ownedCredentials = credentials;
 
-        if (credentials is null && item.Profile.Exchange != "quik") {
-            _message = "Saved keys were not found. Enter and save them again."; Notify(); return;
+        if (credentials is null && item.Profile.Exchange != "quik")
+        {
+            _message = "Saved keys were not found. Enter and save them again.";
+            Notify();
+
+            return;
         }
 
         using var request = new CancellationTokenSource();
@@ -446,6 +634,7 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
         try
         {
             var result = await _verifier.VerifyAsync(item.Profile, credentials, request.Token);
+
             if (!_disposed && version == _requestVersion && !request.IsCancellationRequested && ReferenceEquals(item, _selected))
             {
                 item.SetResult(result);
@@ -470,7 +659,9 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
                 _request = null;
                 _checkingItem = null;
             }
-            if (!_disposed) Notify();
+
+            if (!_disposed)
+                Notify();
         }
     }
 
@@ -483,8 +674,11 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
         _checkingItem?.SetChecking(false);
         _checkingItem = null;
         request?.Cancel();
-        if (request is not null) _message = "Verification canceled.";
-        if (!_disposed) Notify();
+
+        if (request is not null)
+            _message = "Verification canceled.";
+        if (!_disposed)
+            Notify();
     }
 
     private void ResetEditor()
@@ -497,14 +691,18 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
     private void Notify()
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
-        DeleteCommand.RaiseCanExecuteChanged(); ActivateCommand.RaiseCanExecuteChanged();
-        VerifyCommand.RaiseCanExecuteChanged(); CancelCommand.RaiseCanExecuteChanged();
+        DeleteCommand.RaiseCanExecuteChanged();
+        ActivateCommand.RaiseCanExecuteChanged();
+        VerifyCommand.RaiseCanExecuteChanged();
+        CancelCommand.RaiseCanExecuteChanged();
         LoadQuikAccountDetailsCommand.RaiseCanExecuteChanged();
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
+
         _disposed = true;
         _accountDetailsRequest?.Cancel();
         CancelVerification();

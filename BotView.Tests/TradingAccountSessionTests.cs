@@ -23,7 +23,7 @@ public sealed class TradingAccountSessionTests
             TradingEnvironment.Testnet, profile?.Market ?? TradingMarket.CryptoSpot);
         adapter.SetupGet(s => s.Account).Returns(account);
         adapter.Setup(s => s.FetchInstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Instrument(Key, "BTC/USDT", "Bitcoin", "USDT", QuantityUnit: QuantityUnit.BaseAsset, PriceQuotation: PriceQuotation.CurrencyPerUnit));
+            .ReturnsAsync(new TradingInstrument(Key, "BTC/USDT", "Bitcoin", "USDT", QuantityUnit: QuantityUnit.BaseAsset, PriceQuotation: PriceQuotation.CurrencyPerUnit));
         adapter.Setup(s => s.FetchBalanceAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AccountSnapshot(account, [new("USDT", 100, 100, 0)], null, null, DateTimeOffset.UtcNow));
         adapter.Setup(s => s.FetchOpenOrdersAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
@@ -39,6 +39,7 @@ public sealed class TradingAccountSessionTests
         adapter.Setup(s => s.FetchPositionModeAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         adapter.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
         return adapter;
     }
 
@@ -46,6 +47,7 @@ public sealed class TradingAccountSessionTests
     private static async Task UntilAsync(Func<bool> condition)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
         while (!condition()) await Task.Delay(10, deadline.Token);
     }
 
@@ -59,6 +61,7 @@ public sealed class TradingAccountSessionTests
         await session.TrackAsync(Key);
         await session.TrackAsync(Key);
         await UntilAsync(() => session.Current.Orders.Count == 1);
+
         Assert.True(session.Current.Connected);
         Assert.Equal(100, session.Current.Balance!.Balances![0].Available);
         adapter.Verify(s => s.FetchInstrumentAsync(Key, It.IsAny<CancellationToken>()), Times.Once);
@@ -75,9 +78,13 @@ public sealed class TradingAccountSessionTests
         adapter.Setup(s => s.SupportsStream(TradingStream.Orders)).Returns(true);
         var failNext = 0;
         adapter.Setup(s => s.WatchOrdersAsync(Key, It.IsAny<CancellationToken>()))
-            .Returns((InstrumentKey _, CancellationToken ct) => Interlocked.Exchange(ref failNext, 0) == 1
-                ? Task.FromException<IReadOnlyList<OrderSnapshot>>(new IOException("offline"))
-                : events.Reader.ReadAsync(ct).AsTask());
+            .Returns((InstrumentKey _, CancellationToken ct) =>
+            {
+                if (Interlocked.Exchange(ref failNext, 0) == 1)
+                    return Task.FromException<IReadOnlyList<OrderSnapshot>>(new IOException("offline"));
+
+                return events.Reader.ReadAsync(ct).AsTask();
+            });
         await using var session = new TradingAccountSession(adapter.Object, TimeSpan.FromMilliseconds(30));
         await session.TrackAsync(Key);
         await events.Writer.WriteAsync(new[] { Order(OrderState.Filled) });
@@ -85,6 +92,7 @@ public sealed class TradingAccountSessionTests
         await Task.Delay(80);
         var reads = adapter.Invocations.Count(i => i.Method.Name == nameof(ITradingService.FetchOpenOrdersAsync));
         await Task.Delay(100);
+
         Assert.Equal(reads, adapter.Invocations.Count(i => i.Method.Name == nameof(ITradingService.FetchOpenOrdersAsync)));
 
         // One disconnected read causes polling; a subsequent batch restores the stream.
@@ -106,6 +114,7 @@ public sealed class TradingAccountSessionTests
         adapter.Setup(s => s.FetchOpenOrdersAsync(Key, It.IsAny<CancellationToken>())).Returns(() =>
         {
             fetchStarted.TrySetResult();
+
             return snapshot.Task;
         });
         adapter.Setup(s => s.SupportsStream(TradingStream.Orders)).Returns(true);
@@ -118,6 +127,7 @@ public sealed class TradingAccountSessionTests
         await UntilAsync(() => session.Current.Orders.Any(o => o.State == OrderState.Filled));
         snapshot.SetResult(new[] { Order(OrderState.Open) });
         await Task.Delay(60);
+
         Assert.Equal(OrderState.Filled, session.Current.Orders.Single().State);
         Assert.Equal(1, session.Current.Orders.Single().FilledQuantity);
     }
@@ -132,6 +142,7 @@ public sealed class TradingAccountSessionTests
         await session.TrackAsync(Key);
         adapter.Setup(s => s.FetchOpenOrdersAsync(Key, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException());
         var order = await session.CreateLimitOrderAsync(new(Key, OrderSide.Buy, 1, 100));
+
         Assert.Equal("1", order.Reference.ExchangeOrderId);
         adapter.Verify(s => s.CreateLimitOrderAsync(It.IsAny<LimitOrderRequest>(), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -147,8 +158,10 @@ public sealed class TradingAccountSessionTests
         await session.TrackAsync(Key);
         await Assert.ThrowsAsync<TimeoutException>(() => session.CreateMarketOrderAsync(new(Key, OrderSide.Buy, 1)));
         adapter.Verify(s => s.CreateMarketOrderAsync(It.IsAny<MarketOrderRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+
         Assert.True(session.Current.Connected);
         session.Suspend();
+
         Assert.False(session.Current.Connected);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.CreateMarketOrderAsync(new(Key, OrderSide.Buy, 1)));
     }
@@ -164,6 +177,7 @@ public sealed class TradingAccountSessionTests
 
         var error = await Assert.ThrowsAsync<TradingServiceException>(
             () => session.CreateLimitOrderAsync(new LimitOrderRequest(other, OrderSide.Buy, 1, 100)));
+
         Assert.Equal("InstrumentNotTracked", error.Error.Code);
 
         adapter.SetupGet(s => s.CanExecuteTrades).Returns(false);
@@ -202,12 +216,15 @@ public sealed class TradingAccountSessionTests
         {
             var adapter = Adapter(profile);
             adapters.Add(adapter);
+
             return adapter.Object;
         });
         var first = await manager.GetAsync(profile.Id);
+
         Assert.Same(first, await manager.GetAsync(profile.Id));
         keys.Write(profile.Id, credentials);
         var second = await manager.GetAsync(profile.Id);
+
         Assert.NotSame(first, second);
         Assert.Equal(2, adapters.Count);
         adapters[0].Verify(s => s.DisposeAsync(), Times.Once);
@@ -222,11 +239,13 @@ public sealed class TradingAccountSessionTests
         var store = new Mock<ITradingAccountStore>();
         store.Setup(s => s.Load()).Returns(new TradingAccountsSettings([profile], new Dictionary<string, Guid> { ["binance"] = profile.Id }));
         using var keys = new InMemoryCredentialStore();
+
         using (var credentials = new AccountCredentials("fake", "fake")) keys.Write(profile.Id, credentials);
+
         var adapter = Adapter(profile);
         adapter.SetupGet(s => s.Account).Returns(new TradingAccountContext(profile.Id.ToString(), "Fake", "binance", TradingEnvironment.Testnet, TradingMarket.UsdtFutures));
         adapter.Setup(s => s.FetchInstrumentAsync(contract, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Instrument(contract, contract.SecurityId, "Bitcoin futures"));
+            .ReturnsAsync(new TradingInstrument(contract, contract.SecurityId, "Bitcoin futures"));
         adapter.Setup(s => s.FetchPositionsAsync(contract, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<PositionSnapshot>());
         var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -240,12 +259,16 @@ public sealed class TradingAccountSessionTests
         Assert.False(vm.CanApplyLeverage);
         adapter.Verify(s => s.SetLeverageAsync(It.IsAny<InstrumentKey>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         vm.LeverageText = "0";
+
         Assert.False(vm.CanApplyLeverage);
         vm.LeverageText = "1.5";
+
         Assert.False(vm.CanApplyLeverage);
         vm.LeverageText = "10";
+
         Assert.True(vm.CanApplyLeverage);
         var applying = vm.ApplyLeverageAsync();
+
         Assert.False(vm.IsTradeEditable);
         Assert.False(vm.CanApplyLeverage);
         Assert.False(vm.CanTrade);
@@ -259,6 +282,7 @@ public sealed class TradingAccountSessionTests
         adapter.Verify(s => s.SetLeverageAsync(contract, 10, It.IsAny<CancellationToken>()), Times.Once);
         adapter.Setup(s => s.SetLeverageAsync(contract, 10, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         await vm.ApplyLeverageAsync();
+
         Assert.Contains("10x", vm.TradeStatus);
         Assert.True(vm.IsTradeEditable);
         adapter.Verify(s => s.SetLeverageAsync(contract, 10, It.IsAny<CancellationToken>()), Times.Exactly(2));
@@ -273,10 +297,12 @@ public sealed class TradingAccountSessionTests
         var store = new Mock<ITradingAccountStore>();
         store.Setup(s => s.Load()).Returns(new TradingAccountsSettings([profile], new Dictionary<string, Guid> { ["binance"] = profile.Id }));
         using var keys = new InMemoryCredentialStore();
+
         using (var credentials = new AccountCredentials("fake", "fake")) keys.Write(profile.Id, credentials);
+
         var adapter = Adapter(profile);
         adapter.Setup(s => s.FetchInstrumentAsync(contract, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Instrument(contract, contract.SecurityId, "Bitcoin futures",
+            .ReturnsAsync(new TradingInstrument(contract, contract.SecurityId, "Bitcoin futures",
                 QuantityUnit: QuantityUnit.Contracts, PriceQuotation: PriceQuotation.CurrencyPerUnit, ContractSize: .01m));
         var subscription = new Mock<IOrderBookSubscription>();
         var snapshot = new OrderBookSnapshot(new(contract.SecurityId, "BTC", "USDT", .01m),
@@ -291,26 +317,34 @@ public sealed class TradingAccountSessionTests
         await UntilAsync(() => vm.AccountStatus == "Connected");
         vm.PriceText = "100";
         vm.AmountText = "2";
+
         Assert.Contains("Select leverage", vm.MarginPreview);
         vm.LeverageText = "10";
+
         Assert.Contains("≈ 0.2 USDT", vm.MarginPreview);
         vm.LeverageText = "20";
+
         Assert.Contains("≈ 0.1 USDT", vm.MarginPreview);
         vm.QuantityCurrency = OrderQuantityCurrency.Quote;
         vm.AmountText = "20";
+
         Assert.Contains("≈ 1 USDT", vm.MarginPreview);
         vm.SelectedOrderType = OrderType.Market;
         vm.AmountText = "2";
         vm.PriceText = "99999";
+
         Assert.Contains("unavailable", vm.MarginPreview);
         await vm.StartAsync();
         vm.Refresh();
+
         Assert.Contains("Buy ≈ 0.11 / Sell ≈ 0.09 USDT", vm.MarginPreview);
         subscription.SetupGet(s => s.Current).Returns(new OrderBookUpdate(snapshot with { ReceivedAt = DateTimeOffset.UtcNow.AddSeconds(-30) }, OrderBookConnection.Live, "Connected"));
         vm.Refresh();
+
         Assert.Contains("unavailable", vm.MarginPreview);
         Assert.True(vm.CanTrade);
         vm.ReduceOnly = true;
+
         Assert.Contains("not applicable", vm.MarginPreview);
         adapter.Verify(s => s.SetLeverageAsync(It.IsAny<InstrumentKey>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -323,7 +357,9 @@ public sealed class TradingAccountSessionTests
         var store = new Mock<ITradingAccountStore>();
         store.Setup(s => s.Load()).Returns(new TradingAccountsSettings([profile], new Dictionary<string, Guid> { ["binance"] = profile.Id }));
         using var keys = new InMemoryCredentialStore();
+
         using (var credentials = new AccountCredentials("fake", "fake")) keys.Write(profile.Id, credentials);
+
         var adapter = Adapter(profile);
         adapter.Setup(s => s.CreateMarketOrderAsync(It.IsAny<MarketOrderRequest>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TradingServiceException(new("Rejected", "Minimum quantity not met.")));
@@ -336,21 +372,25 @@ public sealed class TradingAccountSessionTests
         vm.QuantityCurrency = OrderQuantityCurrency.Quote;
         vm.PostOnly = true;
         vm.SelectedOrderType = OrderType.Market;
+
         Assert.Equal("", vm.AmountText);
         Assert.Equal(OrderQuantityCurrency.Base, vm.QuantityCurrency);
         Assert.False(vm.PostOnly);
         Assert.False(vm.CanSelectQuantityCurrency);
         vm.PriceText = "";
         vm.AmountText = "1.2345";
+
         Assert.True(vm.CanTrade);
         Assert.Contains("1.234", vm.OrderPreview);
         Assert.DoesNotContain("100.123", vm.OrderPreview);
         await vm.TradeAsync(OrderSide.Sell);
+
         Assert.True(vm.CanTrade);
         Assert.Contains("Minimum quantity", vm.TradeStatus);
         adapter.Verify(s => s.CreateMarketOrderAsync(It.Is<MarketOrderRequest>(r => r.Side == OrderSide.Sell && r.Quantity == 1.234m),
             It.IsAny<CancellationToken>()), Times.Once);
         vm.SelectedOrderType = OrderType.Limit;
+
         Assert.False(vm.CanTrade);
         Assert.Equal("", vm.AmountText);
     }
@@ -392,6 +432,7 @@ public sealed class TradingAccountSessionTests
 
         await Task.WhenAll(firstConnection, secondConnection);
         await session.TrackAsync(first);
+
         Assert.Equal(hedged, session.Hedged);
 
         // A caller cannot override the session mode, and action refreshes do not reload it.
@@ -421,7 +462,9 @@ public sealed class TradingAccountSessionTests
         var store = new Mock<ITradingAccountStore>();
         store.Setup(s => s.Load()).Returns(new TradingAccountsSettings([profile], new Dictionary<string, Guid> { ["bybit"] = profile.Id }));
         using var keys = new InMemoryCredentialStore();
+
         using (var credentials = new AccountCredentials("fake", "fake")) keys.Write(profile.Id, credentials);
+
         var adapter = Adapter(profile);
         adapter.SetupGet(s => s.Account).Returns(new TradingAccountContext(profile.Id.ToString(), "Fake", "bybit", TradingEnvironment.Testnet, TradingMarket.UsdtFutures));
         adapter.Setup(s => s.FetchPositionModeAsync(contract, It.IsAny<CancellationToken>())).ReturnsAsync(hedged);
@@ -437,7 +480,9 @@ public sealed class TradingAccountSessionTests
         Assert.Contains(expected, showSide || hedged == false ? vm.PositionModeText : vm.TradingInputHint);
         vm.SelectedOrderType = OrderType.Market;
         vm.AmountText = "1";
+
         Assert.Equal(hedged is not null, vm.CanTrade);
+
         if (hedged is null)
         {
             return;

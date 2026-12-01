@@ -15,21 +15,21 @@ namespace BotView.Chart;
 /// </summary>
 public struct Coordinates
 {
-	public double x;
-	public double y;
+    public double x;
+    public double y;
 
-	public Coordinates(double x, double y)
-	{
-		this.x = x;
-		this.y = y;
-	}
+    public Coordinates(double x, double y)
+    {
+        this.x = x;
+        this.y = y;
+    }
 
-	// Конструктор для целочисленных координат
-	public Coordinates(int x, int y)
-	{
-		this.x = x;
-		this.y = y;
-	}
+    // Конструктор для целочисленных координат
+    public Coordinates(int x, int y)
+    {
+        this.x = x;
+        this.y = y;
+    }
 }
 
 /// <summary>
@@ -38,14 +38,14 @@ public struct Coordinates
 /// </summary>
 public struct ChartCoordinates
 {
-	public DateTime time;
-	public double price;
+    public DateTime time;
+    public double price;
 
-	public ChartCoordinates(DateTime time, double price)
-	{
-		this.time = time;
-		this.price = price;
-	}
+    public ChartCoordinates(DateTime time, double price)
+    {
+        this.time = time;
+        this.price = price;
+    }
 }
 
 /// <summary>
@@ -53,17 +53,17 @@ public struct ChartCoordinates
 /// </summary>
 public struct ViewportClippingCoords
 {
-	public double minPrice; // минимальная цена в нашем текующем viewport (низ нашего порта)
-	public double maxPrice;
-	public DateTime minTime; // точка времени на которую сейчас приходится левый край нешего viewport
-	public DateTime maxTime;
+    public double minPrice; // минимальная цена в нашем текующем viewport (низ нашего порта)
+    public double maxPrice;
+    public DateTime minTime; // точка времени на которую сейчас приходится левый край нешего viewport
+    public DateTime maxTime;
 
-	public ViewportClippingCoords(double minPrice, double maxPrice, DateTime minTime, DateTime maxTime)
-	{
-		this.minPrice = minPrice;
-		this.maxPrice = maxPrice;
-		this.minTime = minTime;
-		this.maxTime = maxTime;
-	}
+    public ViewportClippingCoords(double minPrice, double maxPrice, DateTime minTime, DateTime maxTime)
+    {
+        this.minPrice = minPrice;
+        this.maxPrice = maxPrice;
+        this.minTime = minTime;
+        this.maxTime = maxTime;
+    }
 }
 

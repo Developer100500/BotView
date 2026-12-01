@@ -10,7 +10,9 @@ public abstract class TradingServiceBase : ITradingService
 {
     private readonly string _instrumentMarket;
     protected ccxt.Exchange Exchange { get; }
+
     protected string Venue => Account.Venue; // exchange name
+
     public TradingAccountContext Account { get; }
 
     /// <summary>Binds a transport to the profile and listing market without making a network request.</summary>
@@ -24,7 +26,7 @@ public abstract class TradingServiceBase : ITradingService
     }
 
     /// <summary>Loads the instrument's units and precision metadata without checking trading funds or limits.</summary>
-    public Task<Instrument> FetchInstrumentAsync(InstrumentKey key, CancellationToken ct = default) =>
+    public Task<TradingInstrument> FetchInstrumentAsync(InstrumentKey key, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
             ValidateInstrument(key);
@@ -57,6 +59,7 @@ public abstract class TradingServiceBase : ITradingService
     {
         ValidateRequest(request.Instrument, request.Side, request.Quantity);
         var amount = AmountToPrecision(request.Instrument, request.Quantity);
+
         if (amount <= 0)
         {
             throw new ArgumentException("Quantity rounds to zero.");
@@ -68,6 +71,7 @@ public abstract class TradingServiceBase : ITradingService
         }
 
         var price = PriceToPrecision(request.Instrument, request.Price);
+
         if (price <= 0)
         {
             throw new ArgumentException("Price rounds to zero.");
@@ -78,6 +82,7 @@ public abstract class TradingServiceBase : ITradingService
         ct.ThrowIfCancellationRequested();
         var order = await Exchange.CreateOrder(request.Instrument.SecurityId, "limit", side,
             (double)amount, (double)price, parameters).ConfigureAwait(false);
+
         return MapOrder(order, request.Instrument);
     }, ct);
 
@@ -87,6 +92,7 @@ public abstract class TradingServiceBase : ITradingService
     {
         ValidateRequest(request.Instrument, request.Side, request.Quantity);
         var amount = AmountToPrecision(request.Instrument, request.Quantity);
+
         if (amount <= 0)
         {
             throw new ArgumentException("Quantity rounds to zero.");
@@ -97,6 +103,7 @@ public abstract class TradingServiceBase : ITradingService
         ct.ThrowIfCancellationRequested();
         var order = await Exchange.CreateOrder(request.Instrument.SecurityId, "market", side,
             (double)amount, null, parameters).ConfigureAwait(false);
+
         return MapOrder(order, request.Instrument);
     }, ct);
 
@@ -106,6 +113,7 @@ public abstract class TradingServiceBase : ITradingService
     {
         ValidateInstrument(order.Instrument);
         var response = await Exchange.CancelOrder(order.ExchangeOrderId, order.Instrument.SecurityId, CreateParameters()).ConfigureAwait(false);
+
         return MapOrder(response, order.Instrument);
     }, ct);
 
@@ -115,6 +123,7 @@ public abstract class TradingServiceBase : ITradingService
     {
         ValidateInstrument(order.Instrument);
         var response = await Exchange.FetchOrder(order.ExchangeOrderId, order.Instrument.SecurityId, CreateParameters()).ConfigureAwait(false);
+
         return MapOrder(response, order.Instrument);
     }, ct);
 
@@ -126,6 +135,7 @@ public abstract class TradingServiceBase : ITradingService
             var parameters = CreateParameters();
             parameters["paginate"] = true;
             var orders = await Exchange.FetchOpenOrders(key.SecurityId, null, null, parameters).ConfigureAwait(false);
+
             return orders.Select(order => MapOrder(order, key)).ToArray();
         }, ct);
 
@@ -135,6 +145,7 @@ public abstract class TradingServiceBase : ITradingService
         {
             ValidateInstrument(key);
             var trades = await Exchange.FetchMyTrades(key.SecurityId, null, 100, CreateParameters()).ConfigureAwait(false);
+
             return trades.Select(trade => Execution(trade, key)).ToArray();
         }, ct);
 
@@ -149,6 +160,7 @@ public abstract class TradingServiceBase : ITradingService
         ExecuteAsync<IReadOnlyList<PositionSnapshot>>(() =>
         {
             ValidateInstrument(key);
+
             return Task.FromResult<IReadOnlyList<PositionSnapshot>>([]);
         }, ct);
 
@@ -157,6 +169,7 @@ public abstract class TradingServiceBase : ITradingService
     {
         ct.ThrowIfCancellationRequested();
         ValidateInstrument(key);
+
         throw new NotSupportedException("Position mode applies to futures accounts.");
     }
 
@@ -164,6 +177,7 @@ public abstract class TradingServiceBase : ITradingService
     public virtual Task SetLeverageAsync(InstrumentKey instrument, int leverage, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+
         throw new NotSupportedException("Leverage is available only for futures trading.");
     }
 
@@ -181,6 +195,7 @@ public abstract class TradingServiceBase : ITradingService
         {
             ValidateInstrument(key);
             var orders = await Exchange.WatchOrders(key.SecurityId, null, null, CreateParameters()).ConfigureAwait(false);
+
             return orders
                     .Where(order => order.symbol == key.SecurityId)
                     .Select(order => MapOrder(order, key)).ToArray();
@@ -192,6 +207,7 @@ public abstract class TradingServiceBase : ITradingService
         {
             ValidateInstrument(key);
             var trades = await Exchange.WatchMyTrades(key.SecurityId, null, null, CreateParameters()).ConfigureAwait(false);
+
             return trades.Where(trade => trade.symbol == key.SecurityId).Select(trade => Execution(trade, key)).ToArray();
         }, ct);
 
@@ -220,6 +236,7 @@ public abstract class TradingServiceBase : ITradingService
     private void ValidateRequest(InstrumentKey key, OrderSide side, decimal quantity)
     {
         ValidateInstrument(key);
+
         if (!Enum.IsDefined(side) || quantity <= 0)
         {
             throw new ArgumentException("A direction and positive native quantity are required.");
@@ -249,6 +266,7 @@ public abstract class TradingServiceBase : ITradingService
         catch (Exception ex)
         {
             var code = TradingErrorText.IsOutcomeUnknown(ex) ? "OutcomeUnknown" : "ExchangeError";
+
             throw new TradingServiceException(new TradingError(code, TradingErrorText.FromException(ex)));
         }
     }

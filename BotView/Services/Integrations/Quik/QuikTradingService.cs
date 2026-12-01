@@ -16,10 +16,12 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     private int _disposed;
     private readonly Dictionary<TradingStream, Channel<bool>> _signals = Enum.GetValues<TradingStream>().ToDictionary(s => s,
         _ => Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest }));
+
     public TradingAccountContext Account => _account ?? throw new InvalidOperationException("A QUIK account profile is required.");
+
     public bool CanExecuteTrades => _transactions is not null;
 
-    /// <summary>Connects to a terminal for market data and route discovery before an account is selected.</summary>
+    /// <summary>Connects to a terminal for market data and accountDetail discovery before an account is selected.</summary>
     public QuikTradingService(QuikConnectionOptions options)
     {
         _lease = QuikConnectionPool.Acquire(options);
@@ -53,10 +55,11 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
         _accountReader.AccountChanged += OnAccountChanged;
     }
 
-    /// <summary>Validates the account route before acquiring a lease for the configured endpoint.</summary>
+    /// <summary>Validates the account accountDetail before acquiring a lease for the configured endpoint.</summary>
     private static QuikConnectionOptions ProfileConnection(TradingAccountProfile profile)
     {
         ValidateProfile(profile);
+
         return new QuikConnectionOptions { Host = profile.Quik!.Host, Port = profile.Quik.Port };
     }
 
@@ -75,7 +78,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
         _profile ?? throw new InvalidOperationException("A QUIK account profile is required.");
 
     /// <summary>Loads listing metadata for the terminal or the bound account market.</summary>
-    public async Task<Instrument> FetchInstrumentAsync(InstrumentKey instrument, CancellationToken ct = default)
+    public async Task<TradingInstrument> FetchInstrumentAsync(InstrumentKey instrument, CancellationToken ct = default)
     {
         if (_profile is not null)
             ValidateInstrument(instrument);
@@ -90,6 +93,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     public decimal PriceToPrecision(InstrumentKey instrument, decimal price)
     {
         var step = _instruments[instrument].PriceStep!.Value;
+
         return decimal.Floor(price / step) * step;
     }
 
@@ -97,6 +101,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     public async Task<IReadOnlyList<OrderSnapshot>> FetchOpenOrdersAsync(InstrumentKey instrument, CancellationToken ct = default)
     {
         ValidateInstrument(instrument);
+
         return (await ReadOrdersAsync(instrument, ct).ConfigureAwait(false)).Where(o => !TradingAccountSession.Terminal(o.State)).ToArray();
     }
 
@@ -104,6 +109,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     public async Task<OrderSnapshot> FetchOrderAsync(OrderReference order, CancellationToken ct = default)
     {
         ValidateInstrument(order.Instrument);
+
         return (await ReadOrdersAsync(order.Instrument, ct).ConfigureAwait(false)).Single(o => o.Reference == order);
     }
 
@@ -111,6 +117,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     private void ValidateInstrument(InstrumentKey instrument)
     {
         var board = RequireProfile().Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR";
+
         if (instrument.Venue != "MOEX" || instrument.Board != board || Key(board, instrument.SecurityId) != instrument)
             throw new ArgumentException("The listing does not belong to this account market.");
     }
@@ -120,6 +127,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     {
         ct.ThrowIfCancellationRequested();
         ValidateInstrument(instrument);
+
         return Task.FromResult<bool?>(false);
     }
 
@@ -135,10 +143,14 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
         RequireProfile();
         using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(ct);
         heartbeat.CancelAfter(TimeSpan.FromSeconds(2));
+
         try { await _signals[stream].Reader.ReadAsync(heartbeat.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+
         ct.ThrowIfCancellationRequested();
-        if (!await ConnectedAsync(ct).ConfigureAwait(false)) throw new InvalidOperationException("QUIK не подключён к брокеру.");
+
+        if (!await ConnectedAsync(ct).ConfigureAwait(false))
+            throw new InvalidOperationException("QUIK не подключён к брокеру.");
     }
 
     /// <summary>Sends one limit transaction in native lots/contracts and waits for its exchange acknowledgement.</summary>
@@ -147,10 +159,12 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
         var transactions = RequireTrading(ct);
         ValidateOrder(request.Instrument, request.Side, request.Quantity, request.PostOnly, request.ReduceOnly, request.PositionSide, request.Hedged);
         var instrument = await FetchInstrumentAsync(request.Instrument, ct).ConfigureAwait(false);
+
         if (request.Price <= 0 && !instrument.AllowNonPositivePrices)
             throw new ArgumentException("A positive limit price is required.");
 
         var price = PriceToPrecision(request.Instrument, request.Price);
+
         if (price <= 0 && !instrument.AllowNonPositivePrices)
             throw new ArgumentException("Price rounds to zero.");
 
@@ -174,21 +188,27 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     {
         var transactions = RequireTrading(ct);
         ValidateInstrument(order.Instrument);
+
         if (!Enum.IsDefined(order.Category) || !long.TryParse(order.ExchangeOrderId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0)
             throw new ArgumentException("A valid native order reference is required.");
 
         var existing = await FetchOrderAsync(order, ct).ConfigureAwait(false);
+
         if (TradingAccountSession.Terminal(existing.State))
             throw new InvalidOperationException("The order is already terminal.");
 
         var transaction = CreateTransaction(order.Instrument);
         transaction.ACTION = order.Category == OrderCategory.Conditional ? TransactionAction.KILL_STOP_ORDER : TransactionAction.KILL_ORDER;
-        if (order.Category == OrderCategory.Conditional) transaction.STOP_ORDER_KEY = order.ExchangeOrderId;
+
+        if (order.Category == OrderCategory.Conditional)
+            transaction.STOP_ORDER_KEY = order.ExchangeOrderId;
         else transaction.ORDER_KEY = order.ExchangeOrderId;
 
         await EnsureAccountAsync(ct).ConfigureAwait(false);
         var reply = await transactions.SendAsync(transaction, ct).ConfigureAwait(false);
+
         ValidateReply(reply);
+
         return existing with { StatusReason = "Cancellation acknowledged; final order state awaits terminal data." };
     }
 
@@ -197,7 +217,10 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     {
         RequireTrading(ct);
         ValidateInstrument(instrument);
-        if (leverage < 1) throw new ArgumentOutOfRangeException(nameof(leverage));
+
+        if (leverage < 1)
+            throw new ArgumentOutOfRangeException(nameof(leverage));
+
         throw new NotSupportedException("QUIK does not support setting per-instrument leverage.");
     }
 
@@ -206,6 +229,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     {
         ct.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         return _transactions ?? throw new NotSupportedException("QUIK transaction execution is disabled for this connection.");
     }
 
@@ -213,6 +237,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     private void ValidateOrder(InstrumentKey instrument, OrderSide side, decimal quantity, bool postOnly, bool reduceOnly, PositionSide? positionSide, bool? hedged)
     {
         ValidateInstrument(instrument);
+
         if (!Enum.IsDefined(side) || quantity < 1 || decimal.Floor(quantity) != quantity || quantity > int.MaxValue)
             throw new ArgumentException("A valid direction and positive whole lots/contracts are required.");
 
@@ -223,14 +248,18 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     /// <summary>Keeps the selected firm, client, account and listing explicit in every native command.</summary>
     private Transaction CreateTransaction(InstrumentKey instrument)
     {
-        var route = RequireProfile().Quik!;
-        if (string.IsNullOrWhiteSpace(route.FirmId) || string.IsNullOrWhiteSpace(route.TradeAccount))
+        var accountDetail = RequireProfile().Quik!;
+
+        if (string.IsNullOrWhiteSpace(accountDetail.FirmId) || string.IsNullOrWhiteSpace(accountDetail.TradeAccount))
             throw new ArgumentException("A firm and trading account are required.");
 
         return new Transaction
         {
-            FIRM_ID = route.FirmId, ACCOUNT = route.TradeAccount, CLIENT_CODE = route.ClientCode,
-            CLASSCODE = instrument.Board, SECCODE = instrument.SecurityId
+            FIRM_ID = accountDetail.FirmId,
+            ACCOUNT = accountDetail.TradeAccount,
+            CLIENT_CODE = accountDetail.ClientCode,
+            CLASSCODE = instrument.Board,
+            SECCODE = instrument.SecurityId
         };
     }
 
@@ -258,7 +287,9 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
 
         await EnsureAccountAsync(ct).ConfigureAwait(false);
         var reply = await transactions.SendAsync(transaction, ct).ConfigureAwait(false);
+
         ValidateReply(reply);
+
         if (reply.OrderNum is not > 0)
             throw new TradingServiceException(new TradingError("OutcomeUnknown", "QUIK acknowledged the transaction without an order number. Check terminal orders."));
 
@@ -270,8 +301,11 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     /// <summary>Distinguishes exchange rejection from timeout without exposing native response text.</summary>
     private static void ValidateReply(TransactionReply reply)
     {
-        if (reply.Status == 3) return;
+        if (reply.Status == 3)
+            return;
+
         var unknown = reply.Status is 0 or 1 or 12;
+
         throw new TradingServiceException(new TradingError(unknown ? "OutcomeUnknown" : "TransactionRejected",
             unknown ? "QUIK transaction outcome is unknown. Check terminal orders." : $"QUIK rejected the transaction (status {reply.Status})."));
     }
@@ -281,6 +315,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     {
         ValidateInstrument(instrument);
         await WaitForUpdateAsync(TradingStream.Orders, ct).ConfigureAwait(false);
+
         return await ReadOrdersAsync(instrument, ct).ConfigureAwait(false);
     }
 
@@ -288,6 +323,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     public async Task<IReadOnlyList<ExecutionSnapshot>> WatchMyTradesAsync(InstrumentKey instrument, CancellationToken ct = default)
     {
         await WaitForUpdateAsync(TradingStream.MyTrades, ct).ConfigureAwait(false);
+
         return await FetchMyTradesAsync(instrument, ct).ConfigureAwait(false);
     }
 
@@ -295,6 +331,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
     public async Task<AccountSnapshot> WatchBalanceAsync(CancellationToken ct = default)
     {
         await WaitForUpdateAsync(TradingStream.Balance, ct).ConfigureAwait(false);
+
         return await FetchBalanceAsync(ct).ConfigureAwait(false);
     }
 

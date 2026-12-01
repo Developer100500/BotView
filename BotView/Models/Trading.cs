@@ -7,8 +7,11 @@ public sealed record TradingAccountContext(
                     string Venue, TradingEnvironment Environment, TradingMarket Market = TradingMarket.CryptoSpot);
 
 public enum OrderType { Market, Limit, Stop, StopLimit }
+
 public enum OrderSide { Buy, Sell }
+
 public enum PositionSide { Long, Short }
+
 public enum OrderState { Pending, Open, Filled, Canceled, Expired, Rejected, Unknown }
 
 /// <summary>Limit order in native units. Hedged is supplied by the session from its connection-time report.</summary>
@@ -21,6 +24,7 @@ public sealed record MarketOrderRequest(InstrumentKey Instrument, OrderSide Side
 
 /// <summary>Exchange order identity is scoped by the bound account and full listing key.</summary>
 public enum OrderCategory { Regular, Conditional }
+
 public sealed record OrderReference(InstrumentKey Instrument, string ExchangeOrderId, OrderCategory Category = OrderCategory.Regular);
 
 /// <summary>All quantities use the same unit. Open orders can be partially filled; canceled/expired
@@ -35,6 +39,7 @@ public sealed record OrderSnapshot(
 public sealed record TradingError(string Code, string Message);
 
 public sealed record Money(decimal Amount, string Currency);
+
 public sealed record AccountBalance(string Currency, decimal? Total, decimal? Available, decimal? Reserved);
 
 /// <summary>Quantity is nonnegative; Side carries direction. Hedged accounts may contain both sides.

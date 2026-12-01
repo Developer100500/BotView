@@ -46,7 +46,9 @@ public sealed class CoinInfoTests
     {
         var json = JsonSerializer.Serialize(new
         {
-            id = "ethena", name = "Ethena", symbol = "ena",
+            id = "ethena",
+            name = "Ethena",
+            symbol = "ena",
             description = new { ru = "Other language", en = "<p>Protocol &amp; token.</p><p>Second line<br>Another line.</p><script>bad()</script>" },
             links = new { homepage = new[] { "", "javascript:bad()", "https://ethena.fi/" } },
             categories = new[] { "DeFi", "Ethereum Ecosystem" }
@@ -91,11 +93,14 @@ public sealed class CoinInfoTests
         var handler = new StubHandler(_ => new(code));
         using var client = new HttpClient(handler);
         var provider = new CoinGeckoInfoProvider(client);
+
         for (var i = 0; i < 2; i++)
         {
             var ex = await Assert.ThrowsAsync<HttpRequestException>(() => provider.GetInfoAsync("ethena", TestContext.Current.CancellationToken));
+
             Assert.Contains(message, ex.Message);
         }
+
         Assert.Equal(2, handler.Calls);
     }
 
@@ -109,6 +114,7 @@ public sealed class CoinInfoTests
 
         provider.Verify(p => p.SearchAsync("ENA", It.IsAny<CancellationToken>()), Times.Once);
         provider.Verify(p => p.GetInfoAsync("ethena", It.IsAny<CancellationToken>()), Times.Once);
+
         Assert.True(vm.HasInfo);
         Assert.Equal("Ethena", vm.Name);
         Assert.Equal("Description", vm.Description);
@@ -129,6 +135,7 @@ public sealed class CoinInfoTests
         Assert.Null(vm.SelectedCandidate);
         provider.Verify(p => p.GetInfoAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         vm.SelectedCandidate = vm.Candidates[0];
+
         Assert.True(vm.HasInfo);
     }
 
@@ -139,7 +146,12 @@ public sealed class CoinInfoTests
         var provider = Provider([new("ethena", "Ethena", "ENA", 39), new("other-ena", "Other ENA", "ENA", null)]);
         CancellationToken oldToken = default;
         provider.Setup(p => p.GetInfoAsync("ethena", It.IsAny<CancellationToken>()))
-            .Returns((string _, CancellationToken ct) => { oldToken = ct; return oldResponse.Task; });
+            .Returns((string _, CancellationToken ct) =>
+            {
+                oldToken = ct;
+
+                return oldResponse.Task;
+            });
         using var vm = new CoinInfoViewModel("ENA/USDT", provider.Object);
         await vm.LoadAsync();
 
@@ -160,7 +172,12 @@ public sealed class CoinInfoTests
         var provider = new Mock<ICoinInfoProvider>();
         CancellationToken token = default;
         provider.Setup(p => p.SearchAsync("ENA", It.IsAny<CancellationToken>()))
-            .Returns((string _, CancellationToken ct) => { token = ct; return response.Task; });
+            .Returns((string _, CancellationToken ct) =>
+            {
+                token = ct;
+
+                return response.Task;
+            });
         var vm = new CoinInfoViewModel("ENA/USDT", provider.Object);
         var load = vm.LoadAsync();
 
@@ -180,11 +197,13 @@ public sealed class CoinInfoTests
         var provider = Provider([]);
         using var vm = new CoinInfoViewModel("ENA/USDT", provider.Object);
         await vm.LoadAsync();
+
         Assert.Contains("not found", vm.StatusText);
 
         provider.Setup(p => p.SearchAsync("ENA", It.IsAny<CancellationToken>())).ReturnsAsync([new("ethena", "Ethena", "ENA", 39)]);
         provider.Setup(p => p.GetInfoAsync("ethena", It.IsAny<CancellationToken>())).ReturnsAsync(Info("ethena") with { Description = "", Language = "" });
         await vm.LoadAsync();
+
         Assert.True(vm.HasInfo);
         Assert.Contains("no description", vm.Description);
     }
@@ -196,6 +215,7 @@ public sealed class CoinInfoTests
         provider.Setup(p => p.GetInfoAsync("ethena", It.IsAny<CancellationToken>())).ReturnsAsync(Info("ethena") with { Symbol = "USDT" });
         using var vm = new CoinInfoViewModel("ENA/USDT", provider.Object);
         await vm.LoadAsync();
+
         Assert.False(vm.HasInfo);
         Assert.Contains("a different coin", vm.StatusText);
     }
@@ -212,15 +232,20 @@ public sealed class CoinInfoTests
                 string? openedPair = null;
                 string? bookPair = null;
                 var menu = CoinInfoContextMenu.Create(row, pair => openedPair = pair, (pair, _) => bookPair = pair)!;
+
                 Assert.Same(row, menu.PlacementTarget);
                 //Assert.Equal(2, menu.Items.Count);
                 var item = Assert.IsType<MenuItem>(menu.Items[0]);
+
                 Assert.Equal("Info", item.Header);
                 item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
                 Assert.Equal("ENA/USDT", openedPair);
                 var bookItem = Assert.IsType<MenuItem>(menu.Items[1]);
+
                 Assert.Equal("Spot order book", bookItem.Header);
                 bookItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
                 Assert.Equal("ENA/USDT", bookPair);
             }
         });
@@ -244,6 +269,7 @@ public sealed class CoinInfoTests
             content.Arrange(new Rect(0, 0, 460, 320));
             content.UpdateLayout();
             var description = (TextBox)window.FindName("DescriptionText");
+
             Assert.Equal(vm.Description, description.Text);
             Assert.Equal(ScrollBarVisibility.Auto, description.VerticalScrollBarVisibility);
             Assert.True(description.ActualHeight > 0);
@@ -252,7 +278,9 @@ public sealed class CoinInfoTests
             var bitmap = new RenderTargetBitmap(460, 320, 96, 96, PixelFormats.Pbgra32);
             ((Grid)content).Background = window.Background;
             bitmap.Render(content);
+
             Assert.Equal(460, bitmap.PixelWidth);
+
             // Optional artifact for manual visual review of the smallest supported layout.
             if (Environment.GetEnvironmentVariable("BOTVIEW_COIN_INFO_PREVIEW") is { Length: > 0 } previewPath)
             {
@@ -270,6 +298,7 @@ public sealed class CoinInfoTests
         provider.Setup(p => p.SearchAsync("ENA", It.IsAny<CancellationToken>())).ReturnsAsync(matches);
         provider.Setup(p => p.GetInfoAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((string id, CancellationToken _) => Task.FromResult(Info(id)));
+
         return provider;
     }
 
@@ -281,8 +310,11 @@ public sealed class CoinInfoTests
         var thread = new Thread(() => { try { action(); } catch (Exception ex) { error = ex; } });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+
         Assert.True(thread.Join(TimeSpan.FromSeconds(10)), "WPF verification timed out.");
-        if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+
+        if (error is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
@@ -290,11 +322,13 @@ public sealed class CoinInfoTests
         public int Calls { get; private set; }
         public string? LastUri { get; private set; }
         public string? ApiKey { get; private set; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Calls++;
             LastUri = request.RequestUri!.AbsoluteUri;
             ApiKey = request.Headers.TryGetValues("x-cg-demo-api-key", out var keys) ? keys.Single() : null;
+
             return Task.FromResult(respond(request));
         }
     }

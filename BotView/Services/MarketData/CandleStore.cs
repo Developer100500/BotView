@@ -18,6 +18,7 @@ public sealed class CandleStore
         {
             if (!_seriesByKey.TryGetValue(key, out var series))
                 _seriesByKey[key] = series = new CandleSeries();
+
             return series;
         }
     }
@@ -40,10 +41,14 @@ public sealed class CandleStore
     {
         if (fromTs > toTs)
             return Array.Empty<Candle>();
+
         var series = FindSeries(key);
+
         if (series == null)
             return Array.Empty<Candle>();
+
         var snapshot = series.GetSnapshot();
+
         return snapshot.Enumerate(fromTs, toTs)
             .Where(item => item.Index < snapshot.ClosedCount)
             .Select(item => item.Candle).ToArray();

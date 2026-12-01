@@ -23,6 +23,7 @@ public sealed class SelectionCancellationTests
         {
             marketsStarted.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+
             throw new InvalidOperationException();
         }
 
@@ -39,6 +40,7 @@ public sealed class SelectionCancellationTests
             new DatabaseService(), new Mock<IDataProvider>().Object, exchange.Object, marketData.Object,
             new MetricsController(exchange.Object));
         await viewModel.StartAsync();
+
         Assert.NotNull(viewModel.CurrentSeries);
         var cleared = false;
         viewModel.ChartSeriesCleared += (_, _) => cleared = true;
@@ -67,6 +69,7 @@ public sealed class SelectionCancellationTests
                 var subscription = new Mock<IMarketDataSubscription>();
                 subscription.SetupGet(x => x.Key).Returns(key);
                 subscription.SetupGet(x => x.Series).Returns(new CandleSeries());
+
                 return Task.FromResult(subscription.Object);
             });
         marketData.Setup(x => x.LoadOlderAsync(
@@ -77,6 +80,7 @@ public sealed class SelectionCancellationTests
         {
             started.TrySetResult(ct);
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+
             throw new InvalidOperationException("The cancelled request must not complete.");
         }
 
@@ -110,6 +114,7 @@ public sealed class SelectionCancellationTests
                 if (key.Timeframe == "1d")
                 {
                     firstRequest.TrySetResult(ct);
+
                     return WaitForCancellation(ct);
                 }
 
@@ -117,12 +122,14 @@ public sealed class SelectionCancellationTests
                 var subscription = new Mock<IMarketDataSubscription>();
                 subscription.SetupGet(x => x.Key).Returns(key);
                 subscription.SetupGet(x => x.Series).Returns(new CandleSeries());
+
                 return Task.FromResult(subscription.Object);
             });
 
         static async Task<IMarketDataSubscription> WaitForCancellation(CancellationToken ct)
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+
             throw new InvalidOperationException("The cancelled request must not complete.");
         }
 
@@ -158,6 +165,7 @@ public sealed class SelectionCancellationTests
                 if (Interlocked.Increment(ref requestCount) == 1)
                 {
                     started.TrySetResult(ct);
+
                     return WaitForCancellation(ct);
                 }
 
@@ -167,6 +175,7 @@ public sealed class SelectionCancellationTests
         static async Task<List<string>> WaitForCancellation(CancellationToken ct)
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+
             throw new InvalidOperationException("The cancelled request must not complete.");
         }
 
@@ -180,6 +189,7 @@ public sealed class SelectionCancellationTests
                 var subscription = new Mock<IMarketDataSubscription>();
                 subscription.SetupGet(x => x.Key).Returns(key);
                 subscription.SetupGet(x => x.Series).Returns(new CandleSeries());
+
                 return Task.FromResult(subscription.Object);
             });
 
@@ -194,9 +204,15 @@ public sealed class SelectionCancellationTests
 
         switch (changedField)
         {
-            case "exchange": viewModel.SelectedExchange = "bybit"; break;
-            case "symbol": viewModel.SelectedSymbol = "ETH/USDT"; break;
-            case "timeframe": viewModel.SelectedTimeframe = "1h"; break;
+            case "exchange":
+                viewModel.SelectedExchange = "bybit";
+                break;
+            case "symbol":
+                viewModel.SelectedSymbol = "ETH/USDT";
+                break;
+            case "timeframe":
+                viewModel.SelectedTimeframe = "1h";
+                break;
         }
 
         var key = await subscribedKey.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

@@ -7,6 +7,7 @@ namespace BotView.Windows;
 public sealed class ContractSelectionWindow : Window
 {
     private readonly ComboBox _contracts;
+
     public string? SelectedContract => _contracts.SelectedItem as string;
 
     /// <summary>Shows exchange-supplied symbols, including settlement currency and expiry when applicable.</summary>

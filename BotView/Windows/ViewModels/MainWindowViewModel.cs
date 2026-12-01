@@ -93,11 +93,15 @@ namespace BotView.ViewModels
             _exchangeService = exchangeService;
             var registered = exchangeService.GetExchanges();
             _exchangeDefinitions = registered is { Count: > 0 } ? registered : MarketCatalog.Exchanges;
+
             if (!_exchangeDefinitions.Any(d => d.Id == _selectedExchange))
                 _selectedExchange = _exchangeDefinitions[0].Id;
+
             var selectedDefinition = _exchangeDefinitions.First(d => d.Id == _selectedExchange);
+
             if (selectedDefinition.SupportedTimeframes.Count > 0 && !selectedDefinition.SupportsTimeframe(_selectedTimeframe))
                 _selectedTimeframe = selectedDefinition.SupportedTimeframes[0];
+
             _marketDataService = marketDataService;
             _metricsController = metricsController;
             _favoritePairsStore = favoritePairsStore ?? new FavoritePairsStore();
@@ -181,12 +185,16 @@ namespace BotView.ViewModels
                 UpdateTimeframesForExchange();
                 OnPropertyChanged(nameof(IsCurrentPairFavorite));
                 OnPropertyChanged(nameof(FavoriteActionText));
+
                 if (_isReady)
                 {
-                    if (IsInstrumentCatalogMode) favTradingPairs.Clear();
+                    if (IsInstrumentCatalogMode)
+                        favTradingPairs.Clear();
                     else LoadFavoriteTradingPairs();
+
                     _ = MarketMovers.SetExchangeAsync(_selectedExchange);
                 }
+
                 _ = StartSelectionLoadAsync();
             }
         }
@@ -202,13 +210,18 @@ namespace BotView.ViewModels
                 }
 
                 _selectedSymbol = value;
+
                 if (string.Equals(_comparisonSymbol, value, StringComparison.OrdinalIgnoreCase))
                     RemoveComparison();
+
                 UpdateComparisonSearchResults();
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsCurrentPairFavorite));
                 OnPropertyChanged(nameof(FavoriteActionText));
-                if (IsChartMode) SymbolChanged?.Invoke(_selectedSymbol);
+
+                if (IsChartMode)
+                    SymbolChanged?.Invoke(_selectedSymbol);
+
                 _ = StartSelectionLoadAsync();
             }
         }
@@ -216,12 +229,14 @@ namespace BotView.ViewModels
         private void UpdateTimeframesForExchange()
         {
             var exchange = _exchangeDefinitions.FirstOrDefault(d => d.Id == _selectedExchange);
+
             if (exchange is null)
                 return;
 
             if (!Timeframes.SequenceEqual(exchange!.SupportedTimeframes))
             {
                 Timeframes.Clear();
+
                 foreach (var timeframe in exchange.SupportedTimeframes)
                     Timeframes.Add(timeframe);
             }
@@ -274,7 +289,9 @@ namespace BotView.ViewModels
             get => _comparisonSearchText;
             set
             {
-                if (_comparisonSearchText == value) return;
+                if (_comparisonSearchText == value)
+                    return;
+
                 _comparisonSearchText = value ?? string.Empty;
                 OnPropertyChanged();
                 UpdateComparisonSearchResults();
@@ -286,7 +303,9 @@ namespace BotView.ViewModels
             get => _isComparisonDropdownOpen;
             set
             {
-                if (_isComparisonDropdownOpen == value) return;
+                if (_isComparisonDropdownOpen == value)
+                    return;
+
                 _isComparisonDropdownOpen = value;
                 OnPropertyChanged();
             }
@@ -297,7 +316,9 @@ namespace BotView.ViewModels
             get => _comparisonSymbol;
             private set
             {
-                if (_comparisonSymbol == value) return;
+                if (_comparisonSymbol == value)
+                    return;
+
                 _comparisonSymbol = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(HasComparison));
@@ -311,7 +332,9 @@ namespace BotView.ViewModels
             get => _comparisonStatusText;
             private set
             {
-                if (_comparisonStatusText == value) return;
+                if (_comparisonStatusText == value)
+                    return;
+
                 _comparisonStatusText = value;
                 OnPropertyChanged();
             }
@@ -410,9 +433,13 @@ namespace BotView.ViewModels
         public event Action<ICandleSeriesReader, string, bool, int>? ChartSeriesReady;
         public event Action<string, int>? ChartSeriesCleared;
         public ICandleSeriesReader? CurrentSeries { get; private set; }
+
         public int CurrentSeriesVersion => Volatile.Read(ref _seriesVersion);
+
         public ICandleSeriesReader? CurrentComparisonSeries { get; private set; }
+
         public int CurrentComparisonVersion => Volatile.Read(ref _comparisonVersion);
+
         public event Action<ICandleSeriesReader, string, int>? ComparisonSeriesReady;
         public event Action<int>? ComparisonSeriesCleared;
         public event Action<int>? ComparisonDataChanged;
@@ -454,7 +481,10 @@ namespace BotView.ViewModels
         {
             _isReady = true;
             _ = MarketMovers.SetExchangeAsync(SelectedExchange);
-            if (IsChartMode) SymbolChanged?.Invoke(SelectedSymbol);
+
+            if (IsChartMode)
+                SymbolChanged?.Invoke(SelectedSymbol);
+
             await StartSelectionLoadAsync();
         }
 
@@ -489,6 +519,7 @@ namespace BotView.ViewModels
             _subscription?.Dispose();
             _subscription = null;
             ChartSeriesCleared?.Invoke(SelectedTimeframe, seriesVersion);
+
             return LoadSelectionAsync(current);
         }
 
@@ -498,14 +529,18 @@ namespace BotView.ViewModels
             var exchange = SelectedExchange;
             var catalogMode = IsInstrumentCatalogMode;
             SetBusy(!catalogMode, catalogMode ? "" : $"Loading {SelectedSymbol}...");
+
             try
             {
                 ct.ThrowIfCancellationRequested();
+
                 if (catalogMode) // for MOEX exchange
                 {
                     await LoadCatalogAsync(exchange, source);
+
                     return;
                 }
+
                 if (!string.Equals(_loadedSymbolsExchange, exchange, StringComparison.OrdinalIgnoreCase))
                 {
                     await LoadExchangeSymbolsAsync(exchange, ct);
@@ -523,6 +558,7 @@ namespace BotView.ViewModels
             catch (Exception ex)
             {
                 Debug.WriteLine($"Failed to load selection: {ex}");
+
                 if (_isReady && ReferenceEquals(_selectionLoadCts, source))
                 {
                     if (catalogMode)
@@ -538,6 +574,7 @@ namespace BotView.ViewModels
                     SetBusy(false);
                     IsCatalogLoading = false;
                 }
+
                 source.Dispose();
             }
         }
@@ -548,6 +585,7 @@ namespace BotView.ViewModels
                 return;
 
             var ct = _historyLoadCts.Token;
+
             if (ct.IsCancellationRequested)
                 return;
 
@@ -568,12 +606,14 @@ namespace BotView.ViewModels
                     // Capture a consistent pair because search may switch subscriptions while awaiting.
                     var key = _currentKey;
                     var subscription = _subscription;
+
                     if (subscription == null || subscription.Key != key)
                     {
                         continue;
                     }
 
                     int loadedCount = await _marketDataService.LoadOlderAsync(key, HistoryBatchSize, ct);
+
                     if (loadedCount == 0)
                     {
                         // The exchange has no more history; discard repeated edge notifications.
@@ -605,6 +645,7 @@ namespace BotView.ViewModels
                 favTradingPairs.Clear();
                 _favoriteSymbols = _favoritePairsStore.GetFavorites(SelectedExchange)
                                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
                 foreach (string symbol in _favoriteSymbols)
                 {
                     favTradingPairs.Add(new TradingPairModel(symbol));
@@ -624,7 +665,9 @@ namespace BotView.ViewModels
 
         private void ToggleFavorite()
         {
-            if (IsInstrumentCatalogMode) return;
+            if (IsInstrumentCatalogMode)
+                return;
+
             try
             {
                 if (IsCurrentPairFavorite)
@@ -657,6 +700,7 @@ namespace BotView.ViewModels
             }
 
             favTradingPairs.Move(oldIndex, newIndex);
+
             try
             {
                 _favoritePairsStore.SetOrder(SelectedExchange, favTradingPairs.Select(pair => pair.Symbol));
@@ -703,6 +747,7 @@ namespace BotView.ViewModels
                 ct.ThrowIfCancellationRequested();
                 SetBusy(true, $"Loading markets for {exchange}...");
                 var symbols = await _exchangeService.GetAvailableSymbolsAsync(exchange, ct);
+
                 ct.ThrowIfCancellationRequested();
 
                 if (!_isReady || !exchange.Equals(SelectedExchange, StringComparison.OrdinalIgnoreCase))
@@ -723,6 +768,7 @@ namespace BotView.ViewModels
                                    ?? _allSymbols[0];
 
                     _suppressSelectionReload = true;
+
                     try
                     {
                         _selectedSymbol = fallback;
@@ -742,6 +788,7 @@ namespace BotView.ViewModels
             catch (Exception ex)
             {
                 ct.ThrowIfCancellationRequested();
+
                 if (!_isReady || !exchange.Equals(SelectedExchange, StringComparison.OrdinalIgnoreCase))
                 {
                     return;
@@ -763,17 +810,21 @@ namespace BotView.ViewModels
         private void UpdateSearchResults()
         {
             SearchResults.Clear();
+
             if (IsInstrumentCatalogMode)
             {
                 IsSearchDropdownOpen = false;
                 FilterCatalog();
+
                 return;
             }
 
             var query = _searchText.Trim();
+
             if (query.Length == 0 || _allSymbols.Count == 0)
             {
                 IsSearchDropdownOpen = false;
+
                 return;
             }
 
@@ -781,6 +832,7 @@ namespace BotView.ViewModels
             if (_allSymbols.Any(s => s.Equals(query, StringComparison.OrdinalIgnoreCase)))
             {
                 IsSearchDropdownOpen = false;
+
                 return;
             }
 
@@ -796,13 +848,16 @@ namespace BotView.ViewModels
 
         private void SelectSearchResult(object? parameter)
         {
-            if (IsInstrumentCatalogMode) return;
+            if (IsInstrumentCatalogMode)
+                return;
+
             if (parameter is not string symbol || string.IsNullOrWhiteSpace(symbol))
             {
                 return;
             }
 
             _suppressSearchUpdate = true;
+
             try
             {
                 SearchText = symbol;
@@ -821,32 +876,42 @@ namespace BotView.ViewModels
         private void UpdateComparisonSearchResults()
         {
             ComparisonSearchResults.Clear();
+
             if (IsInstrumentCatalogMode)
             {
                 IsComparisonDropdownOpen = false;
+
                 return;
             }
+
             var query = _comparisonSearchText.Trim();
+
             if (query.Length == 0 || _allSymbols.Count == 0)
             {
                 IsComparisonDropdownOpen = false;
+
                 return;
             }
+
             foreach (var symbol in _allSymbols
                 .Where(s => !s.Equals(SelectedSymbol, StringComparison.OrdinalIgnoreCase) &&
                             s.Contains(query, StringComparison.OrdinalIgnoreCase))
                 .Take(MaxSearchResults))
                 ComparisonSearchResults.Add(symbol);
+
             IsComparisonDropdownOpen = ComparisonSearchResults.Count > 0;
         }
 
         /// <summary>Selects the symbol supplied in parameter and starts an independent comparison subscription.</summary>
         private void SelectComparisonResult(object? parameter)
         {
-            if (IsInstrumentCatalogMode) return;
+            if (IsInstrumentCatalogMode)
+                return;
             if (parameter is not string symbol ||
                 symbol.Equals(SelectedSymbol, StringComparison.OrdinalIgnoreCase) ||
-                !_allSymbols.Contains(symbol, StringComparer.OrdinalIgnoreCase)) return;
+                !_allSymbols.Contains(symbol, StringComparer.OrdinalIgnoreCase))
+                return;
+
             ComparisonSymbol = symbol;
             _comparisonSearchText = symbol;
             OnPropertyChanged(nameof(ComparisonSearchText));
@@ -884,24 +949,30 @@ namespace BotView.ViewModels
         private async Task StartComparisonLoadAsync()
         {
             StopComparisonSubscription();
+
             if (!_isReady || CurrentSeries == null || ComparisonSymbol is not { } symbol)
                 return;
+
             var key = new CandleCacheKey(SelectedExchange, symbol, SelectedTimeframe);
             var source = new CancellationTokenSource();
             _comparisonSessionCts = source;
             var token = source.Token;
             int version = CurrentComparisonVersion;
             ComparisonStatusText = $"Loading {symbol}...";
+
             try
             {
                 var sub = await _marketDataService.SubscribeAsync(key, HistoryBatchSize, token);
+
                 if (source.IsCancellationRequested || !_isReady || version != CurrentComparisonVersion ||
                     CurrentSeries == null || ComparisonSymbol != symbol ||
                     key.Exchange != SelectedExchange || key.Timeframe != SelectedTimeframe)
                 {
                     sub.Dispose();
+
                     return;
                 }
+
                 _comparisonKey = key;
                 _comparisonSubscription = sub;
                 CurrentComparisonSeries = sub.Series;
@@ -929,9 +1000,12 @@ namespace BotView.ViewModels
         /// <summary>Extends secondary history to cover visibleFrom, the left edge of the chart viewport.</summary>
         public void RequestComparisonHistory(DateTime visibleFrom)
         {
-            if (_comparisonSubscription == null || _comparisonHistoryExhausted) return;
-            if (visibleFrom < _comparisonHistoryTarget) _comparisonHistoryTarget = visibleFrom;
-            if (!_comparisonHistoryLoading) _ = LoadComparisonHistoryAsync();
+            if (_comparisonSubscription == null || _comparisonHistoryExhausted)
+                return;
+            if (visibleFrom < _comparisonHistoryTarget)
+                _comparisonHistoryTarget = visibleFrom;
+            if (!_comparisonHistoryLoading)
+                _ = LoadComparisonHistoryAsync();
         }
 
         /// <summary>Loads older secondary candles until the requested visible range is covered or history is exhausted.</summary>
@@ -939,21 +1013,30 @@ namespace BotView.ViewModels
         {
             var sub = _comparisonSubscription;
             var source = _comparisonSessionCts;
-            if (sub == null || source == null) return;
+
+            if (sub == null || source == null)
+                return;
+
             var token = source.Token;
             var key = _comparisonKey;
             int version = CurrentComparisonVersion;
             _comparisonHistoryLoading = true;
+
             try
             {
                 while (!source.IsCancellationRequested && ReferenceEquals(sub, _comparisonSubscription))
                 {
                     var oldest = sub.Series.GetSnapshot().OldestTimestamp;
+
                     if (!oldest.HasValue || oldest.Value <= ComparisonSeriesMath.ToUnixMilliseconds(_comparisonHistoryTarget))
                         break;
+
                     int loaded = await _marketDataService.LoadOlderAsync(key, HistoryBatchSize, token);
+
                     if (token.IsCancellationRequested || version != CurrentComparisonVersion ||
-                        !ReferenceEquals(sub, _comparisonSubscription)) return;
+                        !ReferenceEquals(sub, _comparisonSubscription))
+                        return;
+
                     if (loaded == 0)
                     {
                         _comparisonHistoryExhausted = true;
@@ -975,6 +1058,7 @@ namespace BotView.ViewModels
                 if (version == CurrentComparisonVersion)
                 {
                     _comparisonHistoryLoading = false;
+
                     if (!source.IsCancellationRequested && ReferenceEquals(sub, _comparisonSubscription) &&
                         !_comparisonHistoryExhausted && sub.Series.GetSnapshot().OldestTimestamp is { } oldest &&
                         oldest > ComparisonSeriesMath.ToUnixMilliseconds(_comparisonHistoryTarget))
@@ -1001,25 +1085,31 @@ namespace BotView.ViewModels
                 {
                     sub.Dispose();
                     ct.ThrowIfCancellationRequested();
+
                     return;
                 }
 
                 _subscription = sub;
                 CurrentSeries = sub.Series;
                 ChartSeriesReady?.Invoke(sub.Series, key.Timeframe, true, seriesVersion);
-                if (ComparisonSymbol != null) _ = StartComparisonLoadAsync();
+
+                if (ComparisonSymbol != null)
+                    _ = StartComparisonLoadAsync();
 
                 sub.LiveCandleTicked += c =>
                 {
-                    if (ReferenceEquals(_subscription, sub)) LiveCandleUpdated?.Invoke(c);
+                    if (ReferenceEquals(_subscription, sub))
+                        LiveCandleUpdated?.Invoke(c);
                 };
                 sub.CandleClosed += closed =>
                 {
-                    if (ReferenceEquals(_subscription, sub)) CandleClosed?.Invoke(closed);
+                    if (ReferenceEquals(_subscription, sub))
+                        CandleClosed?.Invoke(closed);
                 };
                 sub.OlderCandlesLoaded += arr =>
                 {
-                    if (ReferenceEquals(_subscription, sub)) OlderCandlesLoaded?.Invoke(arr);
+                    if (ReferenceEquals(_subscription, sub))
+                        OlderCandlesLoaded?.Invoke(arr);
                 };
 
             }
@@ -1030,6 +1120,7 @@ namespace BotView.ViewModels
             catch (Exception ex)
             {
                 ct.ThrowIfCancellationRequested();
+
                 if (!_isReady || key != new CandleCacheKey(
                         SelectedExchange, SelectedSymbol, SelectedTimeframe))
                 {
@@ -1049,6 +1140,7 @@ namespace BotView.ViewModels
                 demoSeries.LoadInitial(demoData);
                 CurrentSeries = demoSeries;
                 ChartSeriesReady?.Invoke(demoSeries, key.Timeframe, false, seriesVersion);
+
                 if (ComparisonSymbol != null)
                     ComparisonStatusText = "Comparison is unavailable for demo data.";
             }

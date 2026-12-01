@@ -17,6 +17,7 @@ public sealed class CandleSeriesTests
         series.LoadInitial(new[] { Candle(30), Candle(10), Candle(20), Candle(20, 2) });
 
         var snapshot = series.GetSnapshot();
+
         Assert.Equal(3, snapshot.Count);
         Assert.Equal(2, snapshot.ClosedCount);
         Assert.Equal(new long[] { 10, 20, 30 },
@@ -42,6 +43,7 @@ public sealed class CandleSeriesTests
             Assert.Equal(LiveCandleChange.Closed, series.UpdateLive(Candle(i), out _));
 
         var snapshot = series.GetSnapshot();
+
         Assert.Equal(251, snapshot.Count);
         Assert.Equal(250, snapshot.ClosedCount);
         Assert.Equal(2, snapshot.BlockReferences.Length);
@@ -63,6 +65,7 @@ public sealed class CandleSeriesTests
         Assert.Equal(0, series.PrependHistory(new[] { Candle(251), Candle(502) }));
 
         var snapshot = series.GetSnapshot();
+
         Assert.Equal(377, snapshot.Count);
         Assert.Equal(126, snapshot.OldestTimestamp);
         Assert.Equal(502, snapshot.Live!.Value.Timestamp);
@@ -87,10 +90,13 @@ public sealed class CandleSeriesTests
             var snapshot = series.GetSnapshot();
             var timestamps = snapshot.Enumerate(long.MinValue, long.MaxValue)
                 .Select(x => x.Candle.Timestamp).ToArray();
+
             Assert.Equal(snapshot.Count, timestamps.Length);
             Assert.True(timestamps.SequenceEqual(timestamps.OrderBy(x => x)));
         }
+
         await producer;
+
         Assert.Equal(1000, series.GetSnapshot().Count);
         Assert.Equal(1, original.Count);
         Assert.Equal(1, original.Live!.Value.Timestamp);
@@ -113,6 +119,7 @@ public sealed class CandleSeriesTests
         fromArray.Calculate(candles, i => candles[i].GetDateTime());
 
         Assert.Equal(fromArray.Points.Count, fromBlocks.Points.Count);
+
         for (int i = 0; i < fromArray.Points.Count; i++)
         {
             Assert.Equal(fromArray.Points[i].Time, fromBlocks.Points[i].Time);
@@ -146,6 +153,7 @@ public sealed class CandleSeriesTests
 
         Assert.Equal(2, series.AppendClosed(new[] { Candle(300), Candle(200), Candle(300) }));
         var after = series.GetSnapshot();
+
         Assert.Equal(new long[] { 100, 200, 300, 400 },
             after.Enumerate(long.MinValue, long.MaxValue).Select(x => x.Candle.Timestamp));
         Assert.Equal(400, after.Live!.Value.Timestamp);
@@ -163,6 +171,7 @@ public sealed class CandleSeriesTests
         Assert.Equal(1, series.AppendClosed(new[] { Candle(250) }));
 
         var snapshot = series.GetSnapshot();
+
         Assert.Equal(2, snapshot.BlockReferences.Length);
         Assert.Same(forward, snapshot.BlockReferences[0]);
         Assert.NotSame(forward, snapshot.BlockReferences[1]);
@@ -184,11 +193,13 @@ public sealed class CandleSeriesTests
         controller.LeftEdgeApproached += () => requests++;
 
         controller.Pan(-250 * 60, 0);
+
         Assert.True(requests > 0);
 
         series.PrependHistory(Enumerable.Range(1, 250)
             .Select(i => Candle(start - i * 60_000L)));
         controller.OnHistoryExtended();
+
         Assert.Equal(start - 250 * 60_000L, series.GetSnapshot()[0].Timestamp);
         Assert.Equal(series.GetSnapshot()[0].GetDateTime(), controller.GetCandleTime(0));
     }

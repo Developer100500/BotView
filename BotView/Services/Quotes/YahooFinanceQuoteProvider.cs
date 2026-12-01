@@ -26,25 +26,30 @@ public sealed class YahooFinanceQuoteProvider : IQuoteProvider
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.TryAddWithoutValidation("User-Agent", "BotView/1.0");
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
 
         var chart = ReadProperty(document.RootElement, "chart");
         var error = ReadProperty(chart, "error");
+
         if (error.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
         {
             var message = ReadString(error, "description") ?? ReadString(error, "code") ?? "Quote unavailable.";
+
             throw new InvalidDataException($"Yahoo Finance: {message}");
         }
 
         var results = ReadProperty(chart, "result");
+
         if (results.ValueKind != JsonValueKind.Array || results.GetArrayLength() == 0)
             throw new InvalidDataException("Yahoo Finance returned no quote data.");
 
         var result = results[0];
         var meta = ReadProperty(result, "meta");
         var priceJson = ReadProperty(meta, "regularMarketPrice");
+
         if (priceJson.ValueKind != JsonValueKind.Number || !priceJson.TryGetDecimal(out var price) || price <= 0)
             throw new InvalidDataException("Yahoo Finance returned an invalid price.");
 
@@ -52,6 +57,7 @@ public sealed class YahooFinanceQuoteProvider : IQuoteProvider
             throw new InvalidDataException("Yahoo Finance returned an invalid quote time.");
 
         decimal? previousClose = null;
+
         foreach (var field in new[] { "previousClose", "chartPreviousClose" })
         {
             if (meta.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Number &&
@@ -73,19 +79,23 @@ public sealed class YahooFinanceQuoteProvider : IQuoteProvider
         var timestamps = ReadProperty(result, "timestamp");
         var indicators = ReadProperty(result, "indicators");
         var quotes = ReadProperty(indicators, "quote");
+
         if (timestamps.ValueKind != JsonValueKind.Array || quotes.ValueKind != JsonValueKind.Array ||
             quotes.GetArrayLength() == 0)
             return [];
 
         var opens = ReadProperty(quotes[0], "open");
+
         if (opens.ValueKind != JsonValueKind.Array)
             return [];
 
         var bars = new List<QuoteBar>();
         var count = Math.Min(timestamps.GetArrayLength(), opens.GetArrayLength());
+
         for (var i = 0; i < count; i++)
         {
             var open = opens[i];
+
             if (open.ValueKind == JsonValueKind.Number && open.TryGetDecimal(out var price) &&
                 TryReadTimestamp(timestamps[i], out var time))
             {
@@ -111,6 +121,7 @@ public sealed class YahooFinanceQuoteProvider : IQuoteProvider
     {
         var property = ReadProperty(element, name);
         var value = property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
@@ -120,11 +131,13 @@ public sealed class YahooFinanceQuoteProvider : IQuoteProvider
     private static bool TryReadTimestamp(JsonElement element, out DateTimeOffset timestamp)
     {
         timestamp = default;
+
         if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt64(out var seconds) ||
             seconds < DateTimeOffset.MinValue.ToUnixTimeSeconds() || seconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
             return false;
 
         timestamp = DateTimeOffset.FromUnixTimeSeconds(seconds);
+
         return true;
     }
 }

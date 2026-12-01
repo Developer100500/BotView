@@ -23,7 +23,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(8) };
 
     /// <summary>Builds explicit parameter pages; editors update only the detached draft on Save.</summary>
-    public InstrumentCommandSettingsWindow(BookCommandSettingsStore store, string connection, Instrument instrument)
+    public InstrumentCommandSettingsWindow(BookCommandSettingsStore store, string connection, TradingInstrument instrument)
     {
         _store = store;
         _connection = connection;
@@ -31,8 +31,10 @@ public sealed class InstrumentCommandSettingsWindow : Window
         var saved = store.Get(connection, instrument.Key);
         _draft = saved.Copy() with
         {
-            StopLoss = saved.StopLoss with { }, TakeProfit = saved.TakeProfit with { },
-            Trailing = saved.Trailing with { }, Stop = saved.Stop with { }
+            StopLoss = saved.StopLoss with { },
+            TakeProfit = saved.TakeProfit with { },
+            Trailing = saved.Trailing with { },
+            Stop = saved.Stop with { }
         };
 
         Title = $"Настройки инструмента · {instrument.Symbol}";
@@ -50,7 +52,9 @@ public sealed class InstrumentCommandSettingsWindow : Window
         {
             Text = $"{connection} · {instrument.Key.Board} · {instrument.Key.SecurityId}\n" +
                 "Настройки SL/TP и трейлинга. Исполнение не реализовано. Возможности сервера неизвестны.",
-            TextWrapping = TextWrapping.Wrap, Margin = new(8), Foreground = Brushes.DarkGoldenrod
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new(8),
+            Foreground = Brushes.DarkGoldenrod
         };
         DockPanel.SetDock(notice, Dock.Top);
         root.Children.Add(notice);
@@ -71,13 +75,16 @@ public sealed class InstrumentCommandSettingsWindow : Window
         {
             Text = $"Количество: {instrument.QuantityUnit?.ToString() ?? "по метаданным"}; " +
                 $"валюта суммы: {instrument.SettlementCurrency ?? instrument.Currency ?? "неизвестна"}.",
-            TextWrapping = TextWrapping.Wrap, Margin = new(6)
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new(6)
         });
+
         for (var index = 0; index < 5; index++)
         {
             Preset(volumes, $"Количество {index + 1}", _draft.Quantities, index);
             Preset(volumes, $"Денежная сумма {index + 1}", _draft.Budgets, index);
         }
+
         Fields(volumes, _draft, ("Monetary", "Ввод денежной суммы"));
 
         var protection = Page(tabs, "SL / TP");
@@ -114,6 +121,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
     {
         var panel = new StackPanel { Margin = new(8) };
         tabs.Items.Add(new TabItem { Header = title, Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
+
         return panel;
     }
 
@@ -125,6 +133,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
             var property = source.GetType().GetProperty(field.Property)!;
             var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
             FrameworkElement editor;
+
             if (type == typeof(bool))
             {
                 var check = new CheckBox { IsChecked = (bool)property.GetValue(source)!, VerticalAlignment = VerticalAlignment.Center };
@@ -136,7 +145,9 @@ public sealed class InstrumentCommandSettingsWindow : Window
                 var combo = new ComboBox
                 {
                     ItemsSource = Enum.GetValues(type).Cast<object>().Select(v => new EnumOption(v, EnumLabel(v))).ToArray(),
-                    DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = property.GetValue(source)
+                    DisplayMemberPath = "Label",
+                    SelectedValuePath = "Value",
+                    SelectedValue = property.GetValue(source)
                 };
                 _readEditors.Add(() => property.SetValue(source, combo.SelectedValue));
                 editor = combo;
@@ -147,6 +158,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
                 _readEditors.Add(() => property.SetValue(source, ReadValue(text.Text, property)));
                 editor = text;
             }
+
             Row(panel, field.Label, editor);
         }
     }
@@ -156,23 +168,37 @@ public sealed class InstrumentCommandSettingsWindow : Window
     /// <summary>Uses user-facing terms while storing stable typed enum values.</summary>
     private static string EnumLabel(object value) => value switch
     {
-        DistanceUnit.Ticks => "Шаги цены", DistanceUnit.Percent => "Проценты",
-        ExecutionLocation.Application => "Приложение", ExecutionLocation.Server => "Сервер",
-        VolumeSource.Position => "Полная позиция", VolumeSource.WorkingVolume => "Рабочий объём",
-        ProtectionPlacement.Manual => "Вручную", ProtectionPlacement.Automatic => "Автоматически",
-        StopExecution.Market => "Stop Market", StopExecution.Limit => "Stop Limit",
-        OrderSide.Buy => "Покупка", OrderSide.Sell => "Продажа",
-        PositionSide.Long => "Long", PositionSide.Short => "Short",
-        RulerUnit.Price => "Цена", RulerUnit.Ticks => "Шаги цены", RulerUnit.Percent => "Проценты", RulerUnit.Volume => "Объём",
-        MarketDataScope.Connection => "Подключение", MarketDataScope.AllConnections => "Все подключения",
+        DistanceUnit.Ticks => "Шаги цены",
+        DistanceUnit.Percent => "Проценты",
+        ExecutionLocation.Application => "Приложение",
+        ExecutionLocation.Server => "Сервер",
+        VolumeSource.Position => "Полная позиция",
+        VolumeSource.WorkingVolume => "Рабочий объём",
+        ProtectionPlacement.Manual => "Вручную",
+        ProtectionPlacement.Automatic => "Автоматически",
+        StopExecution.Market => "Stop Market",
+        StopExecution.Limit => "Stop Limit",
+        OrderSide.Buy => "Покупка",
+        OrderSide.Sell => "Продажа",
+        PositionSide.Long => "Long",
+        PositionSide.Short => "Short",
+        RulerUnit.Price => "Цена",
+        RulerUnit.Ticks => "Шаги цены",
+        RulerUnit.Percent => "Проценты",
+        RulerUnit.Volume => "Объём",
+        MarketDataScope.Connection => "Подключение",
+        MarketDataScope.AllConnections => "Все подключения",
         _ => value.ToString() ?? ""
     };
 
     /// <summary>Parses numbers consistently while allowing optional prices and distances to stay unknown.</summary>
     private static object? ReadValue(string text, PropertyInfo property)
     {
-        if (property.PropertyType == typeof(string)) return text.Trim();
-        if (string.IsNullOrWhiteSpace(text) && Nullable.GetUnderlyingType(property.PropertyType) is not null) return null;
+        if (property.PropertyType == typeof(string))
+            return text.Trim();
+        if (string.IsNullOrWhiteSpace(text) && Nullable.GetUnderlyingType(property.PropertyType) is not null)
+            return null;
+
         return Convert.ChangeType(text.Trim().Replace(',', '.'), Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType,
             CultureInfo.InvariantCulture);
     }
@@ -201,7 +227,8 @@ public sealed class InstrumentCommandSettingsWindow : Window
     /// <summary>Validates every editor before updating the instrument's persisted settings.</summary>
     private void Save()
     {
-        if (TrySave()) DialogResult = true;
+        if (TrySave())
+            DialogResult = true;
     }
 
     /// <summary>Validates the detached editor before persistence, independently of modal window lifetime.</summary>
@@ -210,13 +237,16 @@ public sealed class InstrumentCommandSettingsWindow : Window
         try
         {
             foreach (var read in _readEditors) read();
+
             BookCommandSettingsStore.Validate(_draft);
             _store.Put(_connection, _instrument, _draft);
+
             return true;
         }
         catch (Exception ex) when (ex is FormatException or OverflowException or InvalidDataException or IOException or UnauthorizedAccessException)
         {
             _status.Text = ex.Message;
+
             return false;
         }
     }
@@ -262,8 +292,16 @@ public sealed class HotkeysSettingsWindow : Window
         footer.Children.Add(_status);
         var buttons = new WrapPanel();
         footer.Children.Add(buttons);
-        InstrumentCommandSettingsWindow.AddButton(buttons, "Сохранить", () => Run(() => { Persist(); DialogResult = true; }));
-        InstrumentCommandSettingsWindow.AddButton(buttons, "Сброс", () => { _bindings = BookCommandCatalog.Defaults(); BuildRows(); });
+        InstrumentCommandSettingsWindow.AddButton(buttons, "Сохранить", () => Run(() =>
+        {
+            Persist();
+            DialogResult = true;
+        }));
+        InstrumentCommandSettingsWindow.AddButton(buttons, "Сброс", () =>
+        {
+            _bindings = BookCommandCatalog.Defaults();
+            BuildRows();
+        });
         InstrumentCommandSettingsWindow.AddButton(buttons, "Импорт", Import);
         InstrumentCommandSettingsWindow.AddButton(buttons, "Экспорт", Export);
         InstrumentCommandSettingsWindow.AddButton(buttons, "Отмена", Close);
@@ -278,6 +316,7 @@ public sealed class HotkeysSettingsWindow : Window
         _capture = null;
         _rows.Children.Clear();
         _editors.Clear();
+
         foreach (var definition in BookCommandCatalog.All)
         {
             var binding = _bindings.Single(b => b.Command == definition.Id);
@@ -293,7 +332,11 @@ public sealed class HotkeysSettingsWindow : Window
             row.Children.Add(new TextBlock { Text = $"{definition.Label} · {GestureLabel(definition.Gesture)}", VerticalAlignment = VerticalAlignment.Center });
             _rows.Children.Add(row);
             _editors.Add(definition.Id, (enabled, key));
-            key.Click += (_, _) => { _capture = definition.Id; _status.Text = "Нажмите клавишу. Esc — отмена назначения."; };
+            key.Click += (_, _) =>
+            {
+                _capture = definition.Id;
+                _status.Text = "Нажмите клавишу. Esc — отмена назначения.";
+            };
             clear.Click += (_, _) => SetKey(definition.Id, Key.None);
         }
     }
@@ -301,32 +344,51 @@ public sealed class HotkeysSettingsWindow : Window
     /// <summary>Explains how a binding is invoked without exposing framework terminology.</summary>
     private static string GestureLabel(CommandGesture gesture) => gesture switch
     {
-        CommandGesture.Press => "нажатие", CommandGesture.HoldClick => "удержание + клик",
-        CommandGesture.ClickOnce => "нажатие + клик", CommandGesture.HoldWheel => "удержание + колесо",
-        CommandGesture.TwoPrices => "нажатие + две цены", _ => ""
+        CommandGesture.Press => "нажатие",
+        CommandGesture.HoldClick => "удержание + клик",
+        CommandGesture.ClickOnce => "нажатие + клик",
+        CommandGesture.HoldWheel => "удержание + колесо",
+        CommandGesture.TwoPrices => "нажатие + две цены",
+        _ => ""
     };
 
     /// <summary>Captures physical WPF keys, including Alt, without executing a command.</summary>
     private void CaptureKey(object sender, KeyEventArgs e)
     {
-        if (_capture is not { } command) return;
+        if (_capture is not { } command)
+            return;
+
         e.Handled = true;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (key == Key.Escape) { _capture = null; _status.Text = "Назначение отменено."; return; }
-        if (e.IsRepeat) return;
+
+        if (key == Key.Escape)
+        {
+            _capture = null;
+            _status.Text = "Назначение отменено.";
+
+            return;
+        }
+
+        if (e.IsRepeat)
+            return;
+
         if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Windows)) != 0 ||
             key is Key.LeftCtrl or Key.RightCtrl or Key.LWin or Key.RWin or Key.LeftShift or Key.RightShift or
             Key.RightAlt or Key.System or Key.ImeProcessed or Key.DeadCharProcessed)
         {
             _status.Text = "Выберите обычную клавишу или LeftAlt. Сочетания с Ctrl/Win не назначаются.";
+
             return;
         }
+
         if (_bindings.Any(b => b.Command != command && b.Key == key))
         {
             _status.Text = "Клавиша занята. Прежнее назначение сохранено.";
             _capture = null;
+
             return;
         }
+
         SetKey(command, key);
         _capture = null;
         _status.Text = "Назначение изменено в черновике.";
@@ -352,14 +414,29 @@ public sealed class HotkeysSettingsWindow : Window
     private void Import()
     {
         var dialog = new OpenFileDialog { Filter = "Настройки JSON|*.json" };
-        if (dialog.ShowDialog(this) == true) Run(() => { _store.Import(dialog.FileName); _bindings = _store.Load().Bindings; BuildRows(); _status.Text = "Импорт выполнен."; });
+
+        if (dialog.ShowDialog(this) == true)
+            Run(() =>
+        {
+            _store.Import(dialog.FileName);
+            _bindings = _store.Load().Bindings;
+            BuildRows();
+            _status.Text = "Импорт выполнен.";
+        });
     }
 
     /// <summary>Exports after saving the displayed assignments so the file matches the editor.</summary>
     private void Export()
     {
         var dialog = new SaveFileDialog { Filter = "Настройки JSON|*.json", FileName = "book-commands.json" };
-        if (dialog.ShowDialog(this) == true) Run(() => { Persist(); _store.Export(dialog.FileName); _status.Text = "Экспорт выполнен."; });
+
+        if (dialog.ShowDialog(this) == true)
+            Run(() =>
+        {
+            Persist();
+            _store.Export(dialog.FileName);
+            _status.Text = "Экспорт выполнен.";
+        });
     }
 
     /// <summary>Reports file and validation errors while leaving the dialog available for correction.</summary>

@@ -23,7 +23,9 @@ public partial class TradingAccountsWindow : Window
 
     private void CredentialsChanged(object sender, RoutedEventArgs e)
     {
-        if (_resetting || _viewModel is null || ApiKeyInput is null || SecretInput is null) return;
+        if (_resetting || _viewModel is null || ApiKeyInput is null || SecretInput is null)
+            return;
+
         // Read lengths without copying passwords into bindable view-model properties.
         using var key = ApiKeyInput.SecurePassword;
         using var secret = SecretInput.SecurePassword;
@@ -32,9 +34,12 @@ public partial class TradingAccountsWindow : Window
 
     private void SaveAccount(object sender, RoutedEventArgs e)
     {
-        if (!_viewModel.CanSave) return;
+        if (!_viewModel.CanSave)
+            return;
+
         using var key = ApiKeyInput.SecurePassword;
         using var secret = SecretInput.SecurePassword;
+
         try
         {
             using var replacement = key.Length > 0 && secret.Length > 0
@@ -46,7 +51,9 @@ public partial class TradingAccountsWindow : Window
 
     private void ReplaceKeys(object sender, RoutedEventArgs e)
     {
-        if (!_viewModel.CanReplaceCredentials) return;
+        if (!_viewModel.CanReplaceCredentials)
+            return;
+
         ClearEditor();
         _viewModel.SetCredentialInputState(false, false);
         ApiKeyInput.Focus();
@@ -55,7 +62,12 @@ public partial class TradingAccountsWindow : Window
     private void ClearEditor()
     {
         _resetting = true;
-        try { ApiKeyInput.Clear(); SecretInput.Clear(); }
+
+        try
+        {
+            ApiKeyInput.Clear();
+            SecretInput.Clear();
+        }
         finally { _resetting = false; }
     }
 

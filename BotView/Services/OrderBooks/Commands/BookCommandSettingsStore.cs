@@ -54,7 +54,8 @@ public sealed class BookCommandSettingsStore
             }
             finally
             {
-                if (File.Exists(temporary)) File.Delete(temporary);
+                if (File.Exists(temporary))
+                    File.Delete(temporary);
             }
         }
 
@@ -86,6 +87,7 @@ public sealed class BookCommandSettingsStore
         var document = JsonSerializer.Deserialize<BookCommandDocument>(json, JsonOptions)
             ?? throw new InvalidDataException("Пустой документ настроек.");
         Validate(document);
+
         return document;
     }
 
@@ -100,6 +102,7 @@ public sealed class BookCommandSettingsStore
         foreach (var binding in document.Bindings)
         {
             var definition = BookCommandCatalog.All.SingleOrDefault(d => d.Id == binding.Command);
+
             if (definition is null || !Enum.IsDefined(binding.Key) || binding.Key is Key.LeftCtrl or Key.RightCtrl or
                 Key.LWin or Key.RWin or Key.LeftShift or Key.RightShift or Key.RightAlt or Key.System or Key.ImeProcessed or Key.DeadCharProcessed ||
                 binding.Enabled && binding.Key == Key.None ||
@@ -141,6 +144,7 @@ public sealed class BookCommandSettingsStore
 
         var trailing = settings.Trailing;
         var stop = settings.Stop;
+
         if (!Enum.IsDefined(trailing.Unit) || trailing.Distance is <= 0 || trailing.Step is <= 0 || trailing.Activation < 0 ||
             trailing.Enabled && (trailing.Distance is null || trailing.Step is null) ||
             !Enum.IsDefined(stop.Side) || !Enum.IsDefined(stop.Execution) || !Enum.IsDefined(stop.Volume) ||

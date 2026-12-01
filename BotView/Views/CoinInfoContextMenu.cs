@@ -18,7 +18,9 @@ internal static class CoinInfoContextMenu
             string symbol => symbol,
             _ => null
         };
-        if (string.IsNullOrWhiteSpace(pair)) return null;
+
+        if (string.IsNullOrWhiteSpace(pair))
+            return null;
 
         var menu = new ContextMenu
         {

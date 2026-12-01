@@ -17,15 +17,19 @@ internal static class QuikConnectionPool
     internal static Lease Acquire(QuikConnectionOptions options)
     {
         options.Validate();
+
         lock (Sync)
         {
             var key = (options.Host, options.Port);
+
             if (!Entries.TryGetValue(key, out var entry))
             {
                 entry = new(options, Retirements.GetValueOrDefault(key, Task.CompletedTask));
                 Entries.Add(key, entry);
             }
+
             entry.References++;
+
             return new Lease(key, entry);
         }
     }
@@ -44,23 +48,30 @@ internal static class QuikConnectionPool
             lock (Sync)
             {
                 var failedService = Client?.IsFaulted == true ? Service : null;
-                if (Client?.IsFaulted == true) Client = null;
+
+                if (Client?.IsFaulted == true)
+                    Client = null;
+
                 return Client ??= Task.Run(async () =>
                 {
                     await predecessor.ConfigureAwait(false);
+
                     if (failedService is not null)
                     {
                         try { failedService.Stop(); }
                         catch (AggregateException ex) when (ex.Flatten().InnerExceptions.All(e => e is SocketException or OperationCanceledException)) { }
                     }
+
                     Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
                     var classes = new ClassFunctions(options.Port, options.Host);
                     Service = classes.QuikService;
                     Service.DefaultSendTimeout = TimeSpan.FromSeconds(options.RequestTimeoutSeconds);
+
                     try { return new QuikSharp.Quik(options.Port, null, options.Host); }
                     catch (AggregateException ex) when (ex.InnerExceptions.Count == 1)
                     {
                         ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+
                         throw;
                     }
                 });
@@ -71,12 +82,14 @@ internal static class QuikConnectionPool
     internal sealed class Lease((string Host, int Port) key, Entry entry) : IAsyncDisposable
     {
         private int _disposed;
+
         internal SemaphoreSlim BookGate => entry.BookGate;
 
         /// <summary>Waits for the common transport while allowing a caller to abandon its wait.</summary>
         internal Task<QuikSharp.Quik> GetAsync(CancellationToken ct = default)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
             return entry.GetAsync().WaitAsync(ct);
         }
 
@@ -91,9 +104,18 @@ internal static class QuikConnectionPool
         {
             lock (Sync)
             {
-                if (!entry.Books.TryGetValue(instrument, out var count)) return false;
-                if (count > 1) { entry.Books[instrument] = count - 1; return false; }
+                if (!entry.Books.TryGetValue(instrument, out var count))
+                    return false;
+
+                if (count > 1)
+                {
+                    entry.Books[instrument] = count - 1;
+
+                    return false;
+                }
+
                 entry.Books.Remove(instrument);
+
                 return true;
             }
         }
@@ -101,12 +123,17 @@ internal static class QuikConnectionPool
         /// <summary>Releases the shared transport only after all catalog, book and account users leave.</summary>
         public async ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
             Task<QuikSharp.Quik>? startup;
             var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
             lock (Sync)
             {
-                if (--entry.References != 0) return;
+                if (--entry.References != 0)
+                    return;
+
                 Entries.Remove(key);
                 Retirements[key] = retired.Task;
                 startup = entry.Client;
@@ -118,6 +145,7 @@ internal static class QuikConnectionPool
                 {
                     try { await startup.ConfigureAwait(false); }
                     catch (Exception) { /* Failed initialization still owns sockets that must be stopped. */ }
+
                     try { await Task.Run(() => entry.Service?.Stop()).ConfigureAwait(false); }
                     catch (AggregateException ex) when (ex.Flatten().InnerExceptions.All(e => e is SocketException or OperationCanceledException)) { }
                 }
@@ -125,9 +153,11 @@ internal static class QuikConnectionPool
             finally
             {
                 retired.TrySetResult();
+
                 lock (Sync)
                 {
-                    if (Retirements.GetValueOrDefault(key) == retired.Task) Retirements.Remove(key);
+                    if (Retirements.GetValueOrDefault(key) == retired.Task)
+                        Retirements.Remove(key);
                 }
             }
         }

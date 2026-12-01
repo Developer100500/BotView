@@ -39,6 +39,7 @@ public sealed class CryptoTradingService : TradingServiceBase
         {
             ValidateInstrument(key);
             var positions = await Exchange.FetchPositions(new List<string> { key.SecurityId }, CreateParameters()).ConfigureAwait(false);
+
             return positions.Select(position => Position(position, key)).ToArray();
         }, ct);
     }
@@ -68,6 +69,7 @@ public sealed class CryptoTradingService : TradingServiceBase
             }
 
             await Exchange.SetLeverage(leverage, key.SecurityId, parameters).ConfigureAwait(false);
+
             return true;
         }, ct);
     }
@@ -102,6 +104,7 @@ public sealed class CryptoTradingService : TradingServiceBase
         return ExecuteAsync(async () =>
         {
             ValidateInstrument(key);
+
             return await ReadHedgedAsync(key).ConfigureAwait(false);
         }, ct);
     }
@@ -112,6 +115,7 @@ public sealed class CryptoTradingService : TradingServiceBase
         if (Exchange.has.GetValueOrDefault("fetchPositionMode") is true)
         {
             var mode = await Exchange.FetchPositionMode(key.SecurityId, CreateParameters()).ConfigureAwait(false);
+
             return mode.hedged;
         }
 
@@ -122,6 +126,7 @@ public sealed class CryptoTradingService : TradingServiceBase
 
         var positions = await Exchange.FetchPositions(new List<string> { key.SecurityId }, CreateParameters()).ConfigureAwait(false);
         bool? hedged = null;
+
         foreach (var position in positions)
         {
             if (position.symbol is string symbol && symbol != key.SecurityId)
@@ -156,6 +161,7 @@ public sealed class CryptoTradingService : TradingServiceBase
         }
 
         var parameters = CreateParameters();
+
         // Reduce-only tells the venue this order may only shrink an existing position.
         if (reduceOnly)
         {
@@ -173,9 +179,15 @@ public sealed class CryptoTradingService : TradingServiceBase
 
             switch (Venue)
             {
-                case "binance": parameters["positionSide"] = "BOTH"; break;
-                case "bybit": parameters["positionIdx"] = 0; break;
-                case "okx": parameters["posSide"] = "net"; break;
+                case "binance":
+                    parameters["positionSide"] = "BOTH";
+                    break;
+                case "bybit":
+                    parameters["positionIdx"] = 0;
+                    break;
+                case "okx":
+                    parameters["posSide"] = "net";
+                    break;
                 default: throw UnsupportedVenue();
             }
 
@@ -216,7 +228,12 @@ public sealed class CryptoTradingService : TradingServiceBase
         if (IsFutures)
         {
             var futuresParameters = OrderParameters(request.ReduceOnly, request.PositionSide, hedged);
-            futuresParameters["timeInForce"] = request.PostOnly ? Venue == "binance" ? "GTX" : "PostOnly" : "GTC";
+
+            if (request.PostOnly)
+                futuresParameters["timeInForce"] = Venue == "binance" ? "GTX" : "PostOnly";
+            else
+                futuresParameters["timeInForce"] = "GTC";
+
             return futuresParameters;
         }
 
@@ -226,6 +243,7 @@ public sealed class CryptoTradingService : TradingServiceBase
         }
 
         var parameters = CreateParameters();
+
         if (request.PostOnly)
         {
             parameters["postOnly"] = true;
@@ -255,6 +273,7 @@ public sealed class CryptoTradingService : TradingServiceBase
 
             var markets = await Exchange.LoadMarkets().ConfigureAwait(false);
             var pair = spotSymbol.Split(':')[0];
+
             return markets.Values.Where(m => m.contract == true && m.linear == true && m.settle == "USDT"
                     && m.active != false && m.symbol!.Split(':')[0] == pair)
                 .OrderBy(m => m.expiry.HasValue).ThenBy(m => m.expiry).Select(m => m.symbol!).ToArray();

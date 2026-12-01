@@ -15,7 +15,7 @@ public sealed class OrderInputCalculatorTests
         var service = new Mock<ITradingService>(MockBehavior.Strict);
         service.Setup(s => s.AmountToPrecision(key, It.IsAny<decimal>()))
             .Returns((InstrumentKey _, decimal value) => decimal.Floor(value * 1000) / 1000);
-        var instrument = new Instrument(key, "BTC/USDT", "Bitcoin", "USDT",
+        var instrument = new TradingInstrument(key, "BTC/USDT", "Bitcoin", "USDT",
             QuantityUnit: QuantityUnit.Contracts, PriceQuotation: PriceQuotation.CurrencyPerUnit, ContractSize: contractSize);
         var calculator = new OrderInputCalculator(service.Object, instrument);
 
@@ -34,7 +34,7 @@ public sealed class OrderInputCalculatorTests
     {
         var key = new InstrumentKey("binance", "futures", "", "BTC/USDT:USDT");
         var service = new Mock<ITradingService>(MockBehavior.Strict);
-        var instrument = new Instrument(key, key.SecurityId, "Bitcoin futures",
+        var instrument = new TradingInstrument(key, key.SecurityId, "Bitcoin futures",
             QuantityUnit: QuantityUnit.Contracts, PriceQuotation: PriceQuotation.CurrencyPerUnit, ContractSize: contractSize);
         var calculator = new OrderInputCalculator(service.Object, instrument);
 
@@ -50,7 +50,7 @@ public sealed class OrderInputCalculatorTests
         var service = new Mock<ITradingService>(MockBehavior.Strict);
         service.Setup(s => s.AmountToPrecision(key, 2.1234m)).Returns(2.123m);
         service.Setup(s => s.PriceToPrecision(key, 100.129m)).Returns(100.12m);
-        var calculator = new OrderInputCalculator(service.Object, new Instrument(key, "ETH/USDT", "Ethereum"));
+        var calculator = new OrderInputCalculator(service.Object, new TradingInstrument(key, "ETH/USDT", "Ethereum"));
 
         Assert.Equal(2.123m, calculator.ConvertQuantity(2.1234m, 0m, OrderQuantityCurrency.Base));
         Assert.Equal(100.12m, calculator.PriceToPrecision(100.129m));

@@ -47,6 +47,7 @@ public sealed class ComparisonSeriesMathTests
     public void MissingCandlesBreakTheLine()
     {
         var timeframe = TimeSpan.FromMinutes(1);
+
         Assert.True(ComparisonSeriesMath.IsContinuous(60_000, 120_000, timeframe));
         Assert.False(ComparisonSeriesMath.IsContinuous(60_000, 180_000, timeframe));
         Assert.False(ComparisonSeriesMath.IsContinuous(60_000, 60_000, timeframe));
@@ -81,6 +82,7 @@ public sealed class ComparisonSeriesMathTests
         Assert.True(model.Viewport.maxPrice >= 132); // 66 / 50 * 100
 
         controller.Pan(60, 0);
+
         Assert.Equal(120_000, model.ComparisonAnchor!.Value.Timestamp);
         Assert.StartsWith("0", controller.FormatPriceLabel(110));
         Assert.EndsWith("%", controller.FormatPriceLabel(110));
@@ -88,6 +90,7 @@ public sealed class ComparisonSeriesMathTests
         controller.ZoomAxis(1, 0.5);
         double manualRange = model.PriceRangeInViewport;
         controller.Pan(10, 0);
+
         Assert.Equal(manualRange, model.PriceRangeInViewport);
     }
 
@@ -96,6 +99,7 @@ public sealed class ComparisonSeriesMathTests
     {
         var series = new CandleSeries();
         series.LoadInitial(values.Select(v => new Candle { Timestamp = v.Second * 1000, Open = v.Close, High = v.Close, Low = v.Close, Close = v.Close, Volume = 1 }));
+
         return series;
     }
 }

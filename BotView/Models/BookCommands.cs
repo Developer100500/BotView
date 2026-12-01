@@ -13,12 +13,19 @@ public enum BookCommand
 }
 
 public enum CommandGesture { Press, HoldClick, ClickOnce, HoldWheel, TwoPrices }
+
 public enum DistanceUnit { Ticks, Percent }
+
 public enum ExecutionLocation { Application, Server }
+
 public enum VolumeSource { Position, WorkingVolume }
+
 public enum ProtectionPlacement { Manual, Automatic }
+
 public enum StopExecution { Market, Limit }
+
 public enum RulerUnit { Price, Ticks, Percent, Volume }
+
 public enum MarketDataScope { Connection, AllConnections }
 
 public sealed record BookCommandDefinition(BookCommand Id, string Label, Key Key,
@@ -88,6 +95,7 @@ public sealed record InstrumentCommandSettings
 }
 
 public sealed record InstrumentSettingsEntry(string Connection, InstrumentKey Instrument, InstrumentCommandSettings Settings);
+
 public sealed record BookCommandDocument(int Version, CommandBinding[] Bindings, InstrumentSettingsEntry[] Instruments);
 
 public sealed record CommandInvocation(BookCommand Command, string Connection, Guid? ProfileId,
@@ -95,5 +103,6 @@ public sealed record CommandInvocation(BookCommand Command, string Connection, G
     decimal? Price = null, decimal? EndPrice = null, MouseButton? Button = null, int? WheelDelta = null);
 
 public enum InvocationStatus { Stub }
+
 public sealed record CommandInvocationResult(InvocationStatus Status, CommandInvocation Invocation,
     string Message = "Заглушка: действие не выполнено");

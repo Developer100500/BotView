@@ -71,7 +71,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_NullExchange_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetCandlestickDataAsync(null, "BTC/USDT", "1h"));
         }
 
@@ -79,7 +79,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_EmptyExchange_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetCandlestickDataAsync("", "BTC/USDT", "1h"));
         }
 
@@ -87,7 +87,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_NullSymbol_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetCandlestickDataAsync("binance", null, "1h"));
         }
 
@@ -95,7 +95,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_EmptySymbol_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetCandlestickDataAsync("binance", "", "1h"));
         }
 
@@ -103,7 +103,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_NullTimeframe_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", null));
         }
 
@@ -111,7 +111,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_EmptyTimeframe_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", ""));
         }
 
@@ -119,7 +119,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_ZeroLimit_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", "1h", 0));
         }
 
@@ -127,7 +127,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_NegativeLimit_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", "1h", -1));
         }
 
@@ -135,7 +135,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_UnsupportedExchange_ThrowsNotSupportedException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<NotSupportedException>(() => 
+            await Assert.ThrowsAsync<NotSupportedException>(() =>
                 _exchangeService.GetCandlestickDataAsync("unsupported", "BTC/USDT", "1h"));
         }
 
@@ -143,7 +143,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_UnsupportedTimeframe_ThrowsNotSupportedException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<NotSupportedException>(() => 
+            await Assert.ThrowsAsync<NotSupportedException>(() =>
                 _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", "2h"));
         }
 
@@ -176,9 +176,9 @@ namespace BotView.Tests
 
             // Assert
             Assert.Same(result1, result2);
-            
+
             // Verify cache hit was logged
-            _mockLogger.Verify(x => x.LogCacheHit(It.IsAny<string>(), It.IsAny<string>(), 
+            _mockLogger.Verify(x => x.LogCacheHit(It.IsAny<string>(), It.IsAny<string>(),
                 It.IsAny<string>(), It.IsAny<TimeSpan>()), Times.AtLeastOnce);
         }
 
@@ -205,7 +205,7 @@ namespace BotView.Tests
         public async Task GetAvailableSymbolsAsync_NullExchange_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetAvailableSymbolsAsync(null));
         }
 
@@ -213,7 +213,7 @@ namespace BotView.Tests
         public async Task GetAvailableSymbolsAsync_EmptyExchange_ThrowsArgumentException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ArgumentException>(() => 
+            await Assert.ThrowsAsync<ArgumentException>(() =>
                 _exchangeService.GetAvailableSymbolsAsync(""));
         }
 
@@ -221,7 +221,7 @@ namespace BotView.Tests
         public async Task GetAvailableSymbolsAsync_UnsupportedExchange_ThrowsNotSupportedException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<NotSupportedException>(() => 
+            await Assert.ThrowsAsync<NotSupportedException>(() =>
                 _exchangeService.GetAvailableSymbolsAsync("unsupported"));
         }
 

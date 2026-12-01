@@ -17,7 +17,9 @@ public sealed class TradingAccountTests
 {
     private static TradingAccountProfile Profile(string exchange = "binance", TradingEnvironment environment = TradingEnvironment.Testnet) =>
         new(Guid.NewGuid(), "Test account", exchange, environment);
+
     private static AccountCredentials Keys(string suffix = "") => new("test-api-key" + suffix, "test-secret" + suffix);
+
     private static readonly AccountVerificationResult Success = new(true, new(true, false), "Access confirmed.");
 
     [Fact]
@@ -25,20 +27,29 @@ public sealed class TradingAccountTests
     {
         var profile = Profile();
         using var store = new InMemoryCredentialStore();
+
         using (var original = Keys()) store.Write(profile.Id, original);
+
         using var firstCopy = store.Read(profile.Id)!;
+
         Assert.Equal("test-api-key", firstCopy.ApiKey);
         Assert.DoesNotContain("test-api-key", JsonSerializer.Serialize(firstCopy));
         Assert.DoesNotContain("test-secret", firstCopy.ToString());
+
         using (var replacement = Keys("-new")) store.Write(profile.Id, replacement);
+
         using (var secondCopy = store.Read(profile.Id)!) Assert.Equal("test-api-key-new", secondCopy.ApiKey);
+
         Assert.Equal("test-api-key", firstCopy.ApiKey);
         store.Delete(profile.Id);
+
         Assert.Null(store.Read(profile.Id));
         Assert.False(store.Contains(profile.Id));
         firstCopy.Dispose();
+
         Assert.Throws<ObjectDisposedException>(() => firstCopy.Secret);
         store.Dispose();
+
         Assert.Throws<ObjectDisposedException>(() => store.Contains(profile.Id));
     }
 
@@ -46,25 +57,32 @@ public sealed class TradingAccountTests
     public void JsonStoresOnlyMetadataAndRestoresSelectionWithoutCredentials()
     {
         var directory = Path.Combine(AppContext.BaseDirectory, "accounts-" + Guid.NewGuid().ToString("N"));
+
         try
         {
             var path = Path.Combine(directory, "profiles.json");
             var store = new TradingAccountStore(path);
             using var memory = new InMemoryCredentialStore();
             var profile = Profile();
+
             using (var keys = Keys()) memory.Write(profile.Id, keys);
+
             store.Save(new([profile], new Dictionary<string, Guid> { [profile.Exchange] = profile.Id }));
             var json = File.ReadAllText(path);
+
             Assert.DoesNotContain("test-api-key", json);
             Assert.DoesNotContain("test-secret", json);
             using var parsed = JsonDocument.Parse(json);
+
             Assert.Equal(new[] { "Id", "Name", "Exchange", "Environment", "Market", "Quik" },
                 parsed.RootElement.GetProperty("Profiles")[0].EnumerateObject().Select(p => p.Name));
             var settings = new TradingAccountStore(path).Load();
+
             Assert.Equal(profile, Assert.Single(settings.Profiles));
             Assert.Equal(profile.Id, settings.ActiveProfiles["binance"]);
             using var nextProcessMemory = new InMemoryCredentialStore();
             using var vm = new TradingAccountsViewModel(new TradingAccountStore(path), nextProcessMemory, new FakeVerifier());
+
             Assert.True(Assert.Single(vm.Profiles).IsActive);
             Assert.Equal("Keys required", vm.SelectedAccount!.Status);
             Assert.False(vm.VerifyCommand.CanExecute(null));
@@ -72,6 +90,7 @@ public sealed class TradingAccountTests
             using var invalidVm = new TradingAccountsViewModel(store, memory, new FakeVerifier());
             invalidVm.Name = "Do not overwrite";
             invalidVm.SetCredentialInputState(true, true);
+
             Assert.False(invalidVm.CanSave);
             Assert.Contains("Saving is disabled", invalidVm.Message);
             Assert.Equal("{invalid json", File.ReadAllText(path));
@@ -86,37 +105,48 @@ public sealed class TradingAccountTests
         var store = new FakeStore();
         using var memory = new InMemoryCredentialStore();
         using var vm = new TradingAccountsViewModel(store, memory, new FakeVerifier());
+
         Assert.Equal(TradingEnvironment.Testnet, vm.Environment);
         vm.Name = "First";
         vm.SetCredentialInputState(true, true);
+
         using (var keys = Keys()) vm.Save(keys);
+
         var first = vm.SelectedAccount!;
+
         Assert.True(first.HasCredentials);
         vm.ActivateSelected();
         vm.Name = "Renamed";
         vm.Exchange = "bybit";
         vm.Environment = TradingEnvironment.Production;
         vm.Save(null);
+
         Assert.Equal("Renamed", first.Profile.Name);
         Assert.Equal("binance", first.Profile.Exchange);
         Assert.Equal(TradingEnvironment.Production, first.Profile.Environment);
+
         using (var reopened = new TradingAccountsViewModel(store, memory, new FakeVerifier()))
         {
             Assert.True(reopened.SelectedAccount!.HasCredentials);
             Assert.True(reopened.SelectedAccount.IsActive);
             Assert.Null(reopened.SelectedAccount.Result);
         }
+
         vm.BeginNew();
         vm.Name = "Other";
         vm.Exchange = "bybit";
         vm.Environment = TradingEnvironment.Production;
         vm.SetCredentialInputState(true, true);
+
         using (var keys = Keys("-other")) vm.Save(keys);
+
         vm.ActivateSelected();
+
         Assert.True(first.IsActive);
         Assert.True(vm.SelectedAccount!.IsActive);
         var secondId = vm.SelectedAccount.Profile.Id;
         vm.DeleteSelected();
+
         Assert.False(memory.Contains(secondId));
         Assert.Single(vm.Profiles);
         Assert.False(store.Settings.ActiveProfiles.ContainsKey("bybit"));
@@ -140,6 +170,7 @@ public sealed class TradingAccountTests
             Settings = new([profile], new Dictionary<string, Guid> { [profile.Exchange] = profile.Id })
         };
         using var memory = new InMemoryCredentialStore();
+
         using (var keys = Keys()) memory.Write(profile.Id, keys);
 
         TradingMarket? verifiedMarket = null;
@@ -150,15 +181,18 @@ public sealed class TradingAccountTests
             {
                 verifiedMarket = account.Market;
                 verifiedEnvironment = account.Environment;
+
                 return Task.FromResult(Success);
             }
         };
         using var vm = new TradingAccountsViewModel(store, memory, verifier);
         await vm.VerifySelectedAsync();
+
         Assert.NotNull(vm.SelectedAccount!.Result);
 
         vm.Market = newMarket;
         vm.Environment = newEnvironment;
+
         Assert.Equal(newMarket, vm.Market);
         Assert.Equal(newEnvironment, vm.Environment);
         Assert.Equal(originalMarket, vm.SelectedAccount.Profile.Market);
@@ -169,12 +203,14 @@ public sealed class TradingAccountTests
         vm.Save(null);
 
         var updated = profile with { Market = newMarket, Environment = newEnvironment };
+
         Assert.Equal(updated, vm.SelectedAccount.Profile);
         Assert.Equal(updated, Assert.Single(store.Settings.Profiles));
         Assert.Equal(profile.Id, store.Settings.ActiveProfiles[profile.Exchange]);
         Assert.True(vm.SelectedAccount.IsActive);
         Assert.Null(vm.SelectedAccount.Result);
         Assert.Equal("Not verified", vm.SelectedAccount.Status);
+
         using (var retained = memory.Read(profile.Id)!)
         {
             Assert.Equal("test-api-key", retained.ApiKey);
@@ -182,9 +218,11 @@ public sealed class TradingAccountTests
         }
 
         using var reopened = new TradingAccountsViewModel(store, memory, verifier);
+
         Assert.Equal(newMarket, reopened.Market);
         Assert.Equal(newEnvironment, reopened.Environment);
         await reopened.VerifySelectedAsync();
+
         Assert.Equal(newMarket, verifiedMarket);
         Assert.Equal(newEnvironment, verifiedEnvironment);
         Assert.Equal("Connected", reopened.SelectedAccount!.Status);
@@ -197,17 +235,22 @@ public sealed class TradingAccountTests
         var profile = Profile();
         var store = new FakeStore { Settings = new([profile], new Dictionary<string, Guid>()) };
         using var memory = new InMemoryCredentialStore();
+
         using (var keys = Keys()) memory.Write(profile.Id, keys);
+
         using var vm = new TradingAccountsViewModel(store, memory, new FakeVerifier());
         store.FailSave = true;
         vm.Name = "Changed";
         vm.Market = TradingMarket.UsdtFutures;
         vm.Environment = TradingEnvironment.Production;
         vm.SetCredentialInputState(true, true);
+
         using (var keys = Keys("-replacement")) vm.Save(keys);
+
         Assert.Equal(profile, vm.SelectedAccount!.Profile);
         Assert.Equal(profile, Assert.Single(store.Settings.Profiles));
         using var stillOriginal = memory.Read(profile.Id)!;
+
         Assert.Equal("test-api-key", stillOriginal.ApiKey);
         Assert.Contains("Could not save", vm.Message);
     }
@@ -218,27 +261,42 @@ public sealed class TradingAccountTests
         var profile = Profile();
         var store = new FakeStore { Settings = new([profile], new Dictionary<string, Guid>()) };
         using var memory = new InMemoryCredentialStore();
+
         using (var keys = Keys()) memory.Write(profile.Id, keys);
+
         var pending = new TaskCompletionSource<AccountVerificationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken observed = default;
-        var verifier = new FakeVerifier { Verify = (_, _, ct) => { observed = ct; return pending.Task; } };
+        var verifier = new FakeVerifier
+        {
+            Verify = (_, _, ct) =>
+            {
+                observed = ct;
+
+                return pending.Task;
+            }
+        };
         var vm = new TradingAccountsViewModel(store, memory, verifier);
         var original = vm.SelectedAccount!;
         var check = vm.VerifySelectedAsync();
+
         Assert.True(vm.IsBusy);
         vm.BeginNew();
+
         Assert.True(observed.IsCancellationRequested);
         pending.SetResult(Success);
         await check;
+
         Assert.Null(original.Result);
         Assert.False(vm.IsBusy);
         vm.SelectedAccount = original;
         pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         check = vm.VerifySelectedAsync();
         vm.Dispose();
+
         Assert.True(observed.IsCancellationRequested);
         pending.SetResult(Success);
         await check;
+
         Assert.Null(original.Result);
         Assert.True(memory.Contains(profile.Id));
     }
@@ -249,14 +307,19 @@ public sealed class TradingAccountTests
         var profile = Profile();
         var store = new FakeStore { Settings = new([profile], new Dictionary<string, Guid>()) };
         using var memory = new InMemoryCredentialStore();
+
         using (var keys = Keys()) memory.Write(profile.Id, keys);
+
         var verifier = new FakeVerifier { Verify = (_, _, _) => Task.FromResult(new AccountVerificationResult(true, new(false, false), "Read access")) };
         using var vm = new TradingAccountsViewModel(store, memory, verifier);
         await vm.VerifySelectedAsync();
+
         Assert.Equal("Connected", vm.SelectedAccount!.Status);
         Assert.Contains("Trading: denied", vm.SelectedPermissions);
         vm.SetCredentialInputState(true, true);
+
         using (var keys = Keys("-replacement")) vm.Save(keys);
+
         Assert.Null(vm.SelectedAccount.Result);
         Assert.Contains("Trading: unknown", vm.SelectedPermissions);
     }
@@ -267,10 +330,13 @@ public sealed class TradingAccountTests
         var profile = Profile();
         var store = new FakeStore { Settings = new([profile], new Dictionary<string, Guid>()) };
         using var memory = new InMemoryCredentialStore();
+
         using (var keys = Keys()) memory.Write(profile.Id, keys);
+
         var verifier = new FakeVerifier { Verify = (_, _, _) => throw new InvalidOperationException("test-secret test-api-key") };
         using var vm = new TradingAccountsViewModel(store, memory, verifier);
         await vm.VerifySelectedAsync();
+
         Assert.Equal("Error", vm.SelectedAccount!.Status);
         Assert.DoesNotContain("test-secret", vm.Message);
         Assert.DoesNotContain("test-api-key", vm.Message);
@@ -283,6 +349,7 @@ public sealed class TradingAccountTests
         var verifier = new AccountConnectionVerifier((_, _) => client);
         using var keys = Keys();
         var result = await verifier.VerifyAsync(Profile(), keys, TestContext.Current.CancellationToken);
+
         Assert.True(result.Connected);
         Assert.True(result.Permissions.CanTrade);
         Assert.False(result.Permissions.CanWithdraw);
@@ -290,6 +357,7 @@ public sealed class TradingAccountTests
         Assert.True(client.Disposed);
         client = new FakeClient { PermissionError = new ccxt.PermissionDenied("test-api-key test-secret signed-url") };
         result = await verifier.VerifyAsync(Profile(), keys, TestContext.Current.CancellationToken);
+
         Assert.True(result.Connected);
         Assert.Null(result.Permissions.CanTrade);
         Assert.Contains("have not been verified", result.Message);
@@ -303,15 +371,25 @@ public sealed class TradingAccountTests
         var verifier = new AccountConnectionVerifier((_, _) => client, TimeSpan.FromMilliseconds(40));
         using var keys = Keys();
         var result = await verifier.VerifyAsync(Profile(), keys, TestContext.Current.CancellationToken);
+
         Assert.False(result.Connected);
         Assert.True(client.Disposed);
         Assert.Contains("time", result.Message);
-        client = new FakeClient { Access = async ct => { await Task.Delay(Timeout.Infinite, ct); return true; } };
+        client = new FakeClient
+        {
+            Access = async ct =>
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+
+                return true;
+            }
+        };
         using var cancel = new CancellationTokenSource();
         var task = verifier.VerifyAsync(Profile(), keys, cancel.Token);
         cancel.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
         var message = AccountConnectionVerifier.SafeError(new AggregateException(new ccxt.AuthenticationError("test-api-key test-secret")));
+
         Assert.DoesNotContain("test-api-key", message);
         Assert.DoesNotContain("test-secret", message);
         Assert.Contains("authenticate", message);
@@ -325,18 +403,24 @@ public sealed class TradingAccountTests
         using var keys = Keys();
         var test = CcxtAccountVerificationClient.CreateClient(Profile(exchange), keys);
         var production = CcxtAccountVerificationClient.CreateClient(Profile(exchange, TradingEnvironment.Production), keys);
+
         try
         {
             var testApi = (Dictionary<string, object>)((Dictionary<string, object>)test.urls)["api"];
             var productionApi = (Dictionary<string, object>)((Dictionary<string, object>)production.urls)["api"];
             var testUrl = test.implodeHostname(testApi["private"]);
             var productionUrl = production.implodeHostname(productionApi["private"]);
+
             Assert.Contains(testHost, testUrl);
             Assert.DoesNotContain(productionHost, testUrl);
             Assert.Contains(productionHost, productionUrl);
             Assert.False(test.verbose);
         }
-        finally { await test.Close(); await production.Close(); }
+        finally
+        {
+            await test.Close();
+            await production.Close();
+        }
     }
 
     [Fact]
@@ -347,11 +431,14 @@ public sealed class TradingAccountTests
             ["readOnly"] = 0,
             ["permissions"] = new Dictionary<string, object>
             {
-                ["Spot"] = new List<object> { "SpotTrade" }, ["Wallet"] = new List<object> { "Withdraw" }
+                ["Spot"] = new List<object> { "SpotTrade" },
+                ["Wallet"] = new List<object> { "Withdraw" }
             }
         };
+
         Assert.Equal(new AccountPermissions(true, true), CcxtAccountVerificationClient.ParseBybitPermissions(bybit));
         bybit["readOnly"] = 1;
+
         Assert.Equal(new AccountPermissions(false, false), CcxtAccountVerificationClient.ParseBybitPermissions(bybit));
         Assert.Equal(new AccountPermissions(), CcxtAccountVerificationClient.ParseBybitPermissions(new Dictionary<string, object>()));
         Assert.Equal(new AccountPermissions(false, false), CcxtAccountVerificationClient.ParseBinancePermissions(
@@ -379,42 +466,57 @@ public sealed class TradingAccountTests
             key.Password = " ";
             secret.Password = " ";
             ((Button)window.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
             Assert.Empty(vm.Profiles);
             Assert.Contains("whitespace", vm.Message);
             secret.Clear();
             key.Password = "test-api-key";
+
             Assert.False(vm.CanSave);
             secret.Password = "test-secret";
+
             Assert.True(vm.CanSave);
             ((Button)window.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
             Assert.Single(vm.Profiles);
             Assert.Equal("", key.Password);
             Assert.Equal("", secret.Password);
 
             var market = (ComboBox)window.FindName("MarketInput");
+
             Assert.True(market.IsEnabled);
             market.SelectedItem = TradingMarket.UsdtFutures;
+
             Assert.Equal(TradingMarket.UsdtFutures, vm.Market);
             ((Button)window.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
             Assert.Equal(TradingMarket.UsdtFutures, vm.SelectedAccount!.Profile.Market);
             Assert.Equal(TradingMarket.UsdtFutures, Assert.Single(store.Settings.Profiles).Market);
 
             var environment = (ComboBox)window.FindName("EnvironmentInput");
+
             Assert.True(environment.IsEnabled);
             environment.SelectedValue = TradingEnvironment.Production;
+
             Assert.Equal(TradingEnvironment.Production, vm.Environment);
             ((Button)window.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
             Assert.Equal(TradingEnvironment.Production, vm.SelectedAccount.Profile.Environment);
             Assert.Equal(TradingEnvironment.Production, Assert.Single(store.Settings.Profiles).Environment);
 
             key.Password = "unsaved-replacement";
             ((Button)window.FindName("ReplaceKeysButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
             Assert.Equal("", key.Password);
+
             using (var stored = credentials.Read(vm.Profiles[0].Profile.Id)!) Assert.Equal("test-api-key", stored.ApiKey);
+
             content.UpdateLayout();
             var bitmap = new RenderTargetBitmap(720, 500, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(content);
+
             Assert.True(((ListBox)window.FindName("AccountList")).ActualHeight > 250);
+
             if (Environment.GetEnvironmentVariable("BOTVIEW_ACCOUNTS_PREVIEW") is { Length: > 0 } path)
             {
                 var encoder = new PngBitmapEncoder();
@@ -422,7 +524,9 @@ public sealed class TradingAccountTests
                 using var output = File.Create(path);
                 encoder.Save(output);
             }
+
             window.Close();
+
             Assert.True(credentials.Contains(vm.Profiles[0].Profile.Id));
         });
     }
@@ -433,8 +537,11 @@ public sealed class TradingAccountTests
         var thread = new Thread(() => { try { action(); } catch (Exception ex) { error = ex; } });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+
         Assert.True(thread.Join(TimeSpan.FromSeconds(10)));
-        if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+
+        if (error is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     /// <summary>A rejected credential write restores metadata and leaves the editor available for retry.</summary>
@@ -445,6 +552,7 @@ public sealed class TradingAccountTests
     {
         var profile = Profile();
         var store = new FakeStore();
+
         if (existingProfile)
         {
             store.Settings = new([profile], new Dictionary<string, Guid> { [profile.Exchange] = profile.Id });
@@ -516,10 +624,14 @@ public sealed class TradingAccountTests
     {
         public TradingAccountsSettings Settings = new([], new Dictionary<string, Guid>());
         public bool FailSave;
+
         public TradingAccountsSettings Load() => Settings;
+
         public void Save(TradingAccountsSettings settings)
         {
-            if (FailSave) throw new IOException("Test failure");
+            if (FailSave)
+                throw new IOException("Test failure");
+
             Settings = new(settings.Profiles.ToArray(), new Dictionary<string, Guid>(settings.ActiveProfiles));
         }
     }
@@ -527,6 +639,7 @@ public sealed class TradingAccountTests
     private sealed class FakeVerifier : IAccountConnectionVerifier
     {
         public Func<TradingAccountProfile, AccountCredentials, CancellationToken, Task<AccountVerificationResult>> Verify = (_, _, _) => Task.FromResult(Success);
+
         public Task<AccountVerificationResult> VerifyAsync(TradingAccountProfile profile, AccountCredentials credentials, CancellationToken ct = default) => Verify(profile, credentials, ct);
     }
 
@@ -536,9 +649,22 @@ public sealed class TradingAccountTests
         public Exception? PermissionError;
         public bool RanInBackground;
         public bool Disposed;
-        public Task<bool> VerifyAccessAsync(CancellationToken ct) { RanInBackground = Thread.CurrentThread.IsThreadPoolThread; return Access(ct); }
+
+        public Task<bool> VerifyAccessAsync(CancellationToken ct)
+        {
+            RanInBackground = Thread.CurrentThread.IsThreadPoolThread;
+
+            return Access(ct);
+        }
+
         public Task<AccountPermissions> GetPermissionsAsync(CancellationToken ct) => PermissionError is null
             ? Task.FromResult(new AccountPermissions(true, false)) : throw PermissionError;
-        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+
+            return ValueTask.CompletedTask;
+        }
     }
 }

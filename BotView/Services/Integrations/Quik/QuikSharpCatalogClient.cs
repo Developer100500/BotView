@@ -11,8 +11,11 @@ internal sealed record QuikSecurityDescription(string? ShortName, string? Name, 
 internal interface IQuikCatalogClient : IAsyncDisposable
 {
     Task<bool> IsConnectedAsync(CancellationToken ct);
+
     Task<string[]> GetClassesAsync(CancellationToken ct);
+
     Task<string[]> GetSecuritiesAsync(string classCode, CancellationToken ct);
+
     Task<QuikSecurityDescription> GetSecurityAsync(string classCode, string code, CancellationToken ct);
 }
 
@@ -41,16 +44,19 @@ internal sealed class QuikSharpCatalogClient : IQuikCatalogClient
     public async Task<QuikSecurityDescription> GetSecurityAsync(string classCode, string code, CancellationToken ct)
     {
         var info = await (await _lease.GetAsync(ct)).Class.GetSecurityInfo(classCode, code).WaitAsync(_timeout, ct).ConfigureAwait(false);
+
         if (info is null)
             throw new InvalidOperationException(
                 $"QUIK did not return a description for {classCode}:{code}.Refresh the catalog again.");
-        
+
         return new QuikSecurityDescription(info.ShortName, info.Name, info.LotSize, info.MinPriceStep);
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         await _lease.DisposeAsync().ConfigureAwait(false);
     }
 }

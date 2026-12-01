@@ -22,7 +22,9 @@ public sealed class TradingAccountSession : IAsyncDisposable
     private string _message = "Connecting account…";
     private bool _connected;
     private bool _disposed;
+
     public TradingAccountContext Account => _service.Account;
+
     public bool CanExecuteTrades => _service.CanExecuteTrades;
 
     /// <summary>Owns the adapter; an injectable polling interval keeps session tests deterministic and fast.</summary>
@@ -41,6 +43,7 @@ public sealed class TradingAccountSession : IAsyncDisposable
             {
                 var balance = _balance is null ? null : _balance with { Positions = _positions.Values.SelectMany(p => p).ToArray() };
                 var message = _resources.Values.Select(r => r.Error).FirstOrDefault(e => e is not null) ?? _message;
+
                 return new(message, _orders.Values.ToArray(), _executions.Values.OrderByDescending(e => e.ExecutedAt).Take(100).ToArray(),
                     balance, _connected && !_stop.IsCancellationRequested);
             }
@@ -52,10 +55,14 @@ public sealed class TradingAccountSession : IAsyncDisposable
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         await _tracking.WaitAsync(linked.Token).ConfigureAwait(false);
+
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            lock (_sync) if (_orderInputs.ContainsKey(key)) return;
+
+            lock (_sync) if (_orderInputs.ContainsKey(key))
+                return;
+
             var instrument = await _service.FetchInstrumentAsync(key, linked.Token).ConfigureAwait(false);
             // Authentication is independent of order/execution endpoint availability.
             var balance = await _service.FetchBalanceAsync(linked.Token).ConfigureAwait(false);
@@ -84,10 +91,15 @@ public sealed class TradingAccountSession : IAsyncDisposable
                 _orderInputs[key] = new OrderInputCalculator(_service, instrument);
                 _balance = balance;
                 _connected = true;
-                if (_message == "Connecting account…") _message = "Connected";
+
+                if (_message == "Connecting account…")
+                    _message = "Connected";
+
                 StartResource(TradingStream.Orders, key);
                 StartResource(TradingStream.MyTrades, key);
-                if (first) StartResource(TradingStream.Balance, key);
+
+                if (first)
+                    StartResource(TradingStream.Balance, key);
                 if (Account.Market is TradingMarket.UsdtFutures or TradingMarket.MoexFutures or TradingMarket.MoexShares)
                     _workers.Add(Task.Run(() => PollPositionsAsync(key)));
             }
@@ -101,7 +113,9 @@ public sealed class TradingAccountSession : IAsyncDisposable
         var resource = new Resource();
         _resources[(stream, stream == TradingStream.Balance ? null : key)] = resource;
         _workers.Add(Task.Run(() => PollAsync(stream, key, resource)));
-        if (_service.SupportsStream(stream)) _workers.Add(Task.Run(() => WatchAsync(stream, key, resource)));
+
+        if (_service.SupportsStream(stream))
+            _workers.Add(Task.Run(() => WatchAsync(stream, key, resource)));
     }
 
     /// <summary>Tracks stream health and prevents a slow REST snapshot from overwriting a newer stream batch.</summary>
@@ -116,17 +130,23 @@ public sealed class TradingAccountSession : IAsyncDisposable
     private async Task PollAsync(TradingStream stream, InstrumentKey key, Resource resource)
     {
         var initial = true;
+
         while (!_stop.IsCancellationRequested)
         {
             try
             {
                 bool poll;
+
                 lock (_sync) poll = initial || !resource.Healthy;
-                if (poll) await SnapshotAsync(stream, key, resource).ConfigureAwait(false);
+
+                if (poll)
+                    await SnapshotAsync(stream, key, resource).ConfigureAwait(false);
+
                 initial = false;
             }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
             catch (Exception ex) { Report(ex); }
+
             try { await Task.Delay(_pollInterval, _stop.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
         }
@@ -136,16 +156,21 @@ public sealed class TradingAccountSession : IAsyncDisposable
     private async Task SnapshotAsync(TradingStream stream, InstrumentKey key, Resource resource)
     {
         long version;
+
         lock (_sync) version = resource.Version;
+
         object result = stream switch
         {
             TradingStream.Orders => await _service.FetchOpenOrdersAsync(key, _stop.Token).ConfigureAwait(false),
             TradingStream.MyTrades => await _service.FetchMyTradesAsync(key, _stop.Token).ConfigureAwait(false),
             _ => await _service.FetchBalanceAsync(_stop.Token).ConfigureAwait(false)
         };
+
         lock (_sync)
         {
-            if (version != resource.Version) return;
+            if (version != resource.Version)
+                return;
+
             Apply(stream, key, result, snapshot: true);
             resource.Version++;
             _message = "Connected";
@@ -166,6 +191,7 @@ public sealed class TradingAccountSession : IAsyncDisposable
                     _ => await _service.WatchBalanceAsync(_stop.Token).ConfigureAwait(false)
                 };
                 bool recovered;
+
                 lock (_sync)
                 {
                     recovered = !resource.Healthy;
@@ -174,7 +200,9 @@ public sealed class TradingAccountSession : IAsyncDisposable
                     resource.Version++;
                     Apply(stream, key, result, snapshot: false);
                 }
-                if (recovered) await SnapshotAsync(stream, key, resource).ConfigureAwait(false);
+
+                if (recovered)
+                    await SnapshotAsync(stream, key, resource).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
             catch (Exception ex)
@@ -184,7 +212,9 @@ public sealed class TradingAccountSession : IAsyncDisposable
                     resource.Healthy = false;
                     resource.Error = $"{stream} stream unavailable; updating via REST. {TradingErrorText.FromException(ex)}";
                 }
+
                 Report(ex);
+
                 try { await Task.Delay(_pollInterval, _stop.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
@@ -197,24 +227,31 @@ public sealed class TradingAccountSession : IAsyncDisposable
         if (stream == TradingStream.Orders)
         {
             var orders = (IReadOnlyList<OrderSnapshot>)value;
+
             if (snapshot)
             {
                 var ids = orders.Select(o => o.Reference).ToHashSet();
+
                 foreach (var id in _orders.Where(p => p.Key.Instrument == key && !Terminal(p.Value.State) && !ids.Contains(p.Key))
                     .Select(p => p.Key).ToArray()) _orders.Remove(id);
             }
+
             foreach (var order in orders)
             {
                 if (_orders.TryGetValue(order.Reference, out var old) &&
-                    (old.UpdatedAt > order.UpdatedAt || Terminal(old.State) && !Terminal(order.State))) continue;
+                    (old.UpdatedAt > order.UpdatedAt || Terminal(old.State) && !Terminal(order.State)))
+                    continue;
+
                 _orders[order.Reference] = order;
             }
+
             foreach (var id in _orders.Values.Where(o => Terminal(o.State)).OrderByDescending(o => o.UpdatedAt)
                 .Skip(500).Select(o => o.Reference).ToArray()) _orders.Remove(id);
         }
         else if (stream == TradingStream.MyTrades)
         {
             foreach (var fill in (IReadOnlyList<ExecutionSnapshot>)value) _executions[(fill.Order, fill.ExecutionId)] = fill;
+
             foreach (var id in _executions.OrderByDescending(p => p.Value.ExecutedAt).Skip(500).Select(p => p.Key).ToArray())
                 _executions.Remove(id);
         }
@@ -229,6 +266,7 @@ public sealed class TradingAccountSession : IAsyncDisposable
             try
             {
                 var positions = await _service.FetchPositionsAsync(key, _stop.Token).ConfigureAwait(false);
+
                 lock (_sync)
                 {
                     _positions[key] = positions;
@@ -236,6 +274,7 @@ public sealed class TradingAccountSession : IAsyncDisposable
             }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
             catch (Exception ex) { Report(ex); }
+
             try { await Task.Delay(_pollInterval, _stop.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
         }
@@ -299,8 +338,11 @@ public sealed class TradingAccountSession : IAsyncDisposable
 
         linked.Token.ThrowIfCancellationRequested();
         var order = await submit(linked.Token).ConfigureAwait(false);
+
         lock (_sync) _orders[order.Reference] = order;
+
         await RefreshAfterActionAsync(instrument, linked.Token).ConfigureAwait(false);
+
         return order;
     }
 
@@ -309,8 +351,11 @@ public sealed class TradingAccountSession : IAsyncDisposable
     {
         _stop.Token.ThrowIfCancellationRequested();
         var order = await _service.CancelOrderAsync(reference, ct).ConfigureAwait(false);
+
         lock (_sync) _orders[order.Reference] = order;
+
         await RefreshAfterActionAsync(reference.Instrument, ct).ConfigureAwait(false);
+
         return order;
     }
 
@@ -330,12 +375,17 @@ public sealed class TradingAccountSession : IAsyncDisposable
             foreach (var stream in Enum.GetValues<TradingStream>())
             {
                 Resource? resource;
+
                 lock (_sync) _resources.TryGetValue((stream, stream == TradingStream.Balance ? null : key), out resource);
-                if (resource is not null) await SnapshotAsync(stream, key, resource).ConfigureAwait(false);
+
+                if (resource is not null)
+                    await SnapshotAsync(stream, key, resource).ConfigureAwait(false);
             }
+
             if (Account.Market == TradingMarket.UsdtFutures)
             {
                 var positions = await _service.FetchPositionsAsync(key, ct).ConfigureAwait(false);
+
                 lock (_sync)
                 {
                     _positions[key] = positions;
@@ -352,15 +402,20 @@ public sealed class TradingAccountSession : IAsyncDisposable
     /// <summary>Attempts each confirmed cancellation once and reports its independent result.</summary>
     public async Task<IReadOnlyList<string>> CancelBatchAsync(CancelBatch batch, CancellationToken ct = default)
     {
-        if (batch.Account != Account) throw new ArgumentException("Cancellation batch belongs to another account.");
+        if (batch.Account != Account)
+            throw new ArgumentException("Cancellation batch belongs to another account.");
+
         var results = new List<string>();
+
         foreach (var order in batch.Orders)
         {
             ct.ThrowIfCancellationRequested();
+
             try { results.Add($"{order.ExchangeOrderId}: {(await CancelOrderAsync(order, ct).ConfigureAwait(false)).State}"); }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { results.Add($"{order.ExchangeOrderId}: {TradingErrorText.FromException(ex)}"); }
         }
+
         return results;
     }
 
@@ -374,9 +429,12 @@ public sealed class TradingAccountSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _tracking.WaitAsync().ConfigureAwait(false);
+
         try
         {
-            if (_disposed) return;
+            if (_disposed)
+                return;
+
             _disposed = true;
             await _stop.CancelAsync().ConfigureAwait(false);
             await Task.WhenAll(_workers).ConfigureAwait(false);

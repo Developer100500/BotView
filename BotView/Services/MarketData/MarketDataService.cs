@@ -29,7 +29,9 @@ public sealed class MarketDataService : IMarketDataService
         _exchangeService = exchangeService ?? throw new ArgumentNullException(nameof(exchangeService));
         _store = store ?? new CandleStore();
         _reconnectDelay = reconnectDelay ?? TimeSpan.FromSeconds(5);
-        if (_reconnectDelay <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(reconnectDelay));
+
+        if (_reconnectDelay <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(reconnectDelay));
     }
 
     /// <summary>The first subscriber loads initial history; later subscribers share that series and stream.</summary>
@@ -49,14 +51,17 @@ public sealed class MarketDataService : IMarketDataService
 
         var keyLock = GetOrCreateKeyLock(key);
         await keyLock.WaitAsync(ct);
+
         try
         {
             lock (_sync)
                 ThrowIfDisposed();
 
             bool alreadyStreaming;
+
             lock (_sync)
                 alreadyStreaming = _subscriptions.ContainsKey(key);
+
             if (!alreadyStreaming)
                 await EnsureInitialHistoryCoreOrCatchUpAsync(key, initialHistory, ct);
 
@@ -76,6 +81,7 @@ public sealed class MarketDataService : IMarketDataService
                     _ = worker.ContinueWith(completed =>
                     {
                         loopCts.Dispose();
+
                         lock (_sync) _workers.Remove(completed);
                     }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 }
@@ -90,6 +96,7 @@ public sealed class MarketDataService : IMarketDataService
         catch
         {
             EvictIfUnused(key);
+
             throw;
         }
         finally
@@ -113,17 +120,21 @@ public sealed class MarketDataService : IMarketDataService
         await keyLock.WaitAsync(ct);
         Candle[] addedBatch = Array.Empty<Candle>();
         int added = 0;
+
         try
         {
             ct.ThrowIfCancellationRequested();
+
             lock (_sync)
             {
                 ThrowIfDisposed();
+
                 if (!_subscriptions.ContainsKey(key))
                     return 0;
             }
 
             var oldestTimestamp = _store.GetOldestTimestamp(key);
+
             if (!oldestTimestamp.HasValue)
             {
                 await EnsureInitialHistoryCoreAsync(key, count, ct);
@@ -142,6 +153,7 @@ public sealed class MarketDataService : IMarketDataService
                     DateTimeOffset.FromUnixTimeMilliseconds(oldestTimestamp.Value),
                     count,
                     ct);
+
                 ct.ThrowIfCancellationRequested();
 
                 if (fetched != null && fetched.Length > 0)
@@ -149,9 +161,11 @@ public sealed class MarketDataService : IMarketDataService
                     lock (_sync)
                     {
                         ThrowIfDisposed();
+
                         if (!_subscriptions.ContainsKey(key))
                             return 0;
                     }
+
                     var olderOnly = fetched
                         .Where(c => c.Timestamp < oldestTimestamp.Value)
                         .OrderBy(c => c.Timestamp)
@@ -169,6 +183,7 @@ public sealed class MarketDataService : IMarketDataService
 
         if (added > 0)
             RaiseOlderCandlesLoaded(key, addedBatch);
+
         return added;
     }
 
@@ -180,6 +195,7 @@ public sealed class MarketDataService : IMarketDataService
     {
         CandleCacheKey[] keys;
         Task[] workers;
+
         lock (_sync)
         {
             if (_isDisposed)
@@ -198,6 +214,7 @@ public sealed class MarketDataService : IMarketDataService
 
             foreach (var subscription in _subscriptions.Values.SelectMany(set => set))
                 subscription.Detach();
+
             _subscriptions.Clear();
             _subscriberSnapshots.Clear();
 
@@ -216,13 +233,17 @@ public sealed class MarketDataService : IMarketDataService
         lock (_sync)
         {
             var key = subscription.Key;
+
             if (!_subscriptions.TryGetValue(key, out var subscribers) || !subscribers.Remove(subscription))
                 return;
+
             if (subscribers.Count > 0)
             {
                 _subscriberSnapshots[key] = subscribers.ToArray();
+
                 return;
             }
+
             _subscriptions.Remove(key);
             _subscriberSnapshots.Remove(key);
 
@@ -231,6 +252,7 @@ public sealed class MarketDataService : IMarketDataService
                 cts.Cancel();
                 _realtimeLoops.Remove(key);
             }
+
             // Eviction waits for any in-flight history mutation to finish.
             _ = EvictWhenIdleAsync(key);
         }
@@ -240,6 +262,7 @@ public sealed class MarketDataService : IMarketDataService
     {
         var gate = GetOrCreateKeyLock(key);
         await gate.WaitAsync().ConfigureAwait(false);
+
         try
         {
             EvictIfUnused(key);
@@ -256,6 +279,7 @@ public sealed class MarketDataService : IMarketDataService
         {
             if (_subscriptions.ContainsKey(key))
                 return;
+
             _store.Clear(key);
             _exchangeService.EvictCandlestickData(key.Exchange, key.Symbol, key.Timeframe);
         }
@@ -274,24 +298,31 @@ public sealed class MarketDataService : IMarketDataService
                     var notifications = new List<(bool Closed, Candle Candle)>();
                     var gate = GetOrCreateKeyLock(key);
                     await gate.WaitAsync(ct).ConfigureAwait(false);
+
                     try
                     {
                         ct.ThrowIfCancellationRequested();
                         var snapshot = _store.GetSeries(key).GetSnapshot();
                         var known = snapshot.Count > 0 ? snapshot[snapshot.Count - 1].Timestamp : (long?)null;
                         var timeframeMs = GetTimeframeMilliseconds(key.Timeframe);
+
                         if (known.HasValue && update.Candle.Timestamp > known.Value &&
                             (snapshot.Live.HasValue || update.Candle.Timestamp - known.Value > timeframeMs))
                         {
                             var closedBefore = snapshot.ClosedCount;
                             await CatchUpBeforeAsync(key, known.Value, update.Candle.Timestamp, ct).ConfigureAwait(false);
                             var after = _store.GetSeries(key).GetSnapshot();
+
                             if (after.ClosedCount > closedBefore)
                                 notifications.Add((true, after[after.ClosedCount - 1]));
                         }
+
                         ct.ThrowIfCancellationRequested();
                         var change = _store.UpdateLive(key, update.Candle, out var closed);
-                        if (change == LiveCandleChange.Closed) notifications.Add((true, closed));
+
+                        if (change == LiveCandleChange.Closed)
+                            notifications.Add((true, closed));
+
                         if (change != LiveCandleChange.Stale)
                         {
                             if (update.IsClosed && _store.GetOrCreateSeries(key).FinalizeLive(update.Candle.Timestamp))
@@ -300,9 +331,11 @@ public sealed class MarketDataService : IMarketDataService
                         }
                     }
                     finally { gate.Release(); }
+
                     foreach (var (closed, candle) in notifications)
                     {
-                        if (closed) RaiseCandleClosed(key, candle);
+                        if (closed)
+                            RaiseCandleClosed(key, candle);
                         else RaiseLiveCandleTicked(key, candle);
                     }
                 }
@@ -312,6 +345,7 @@ public sealed class MarketDataService : IMarketDataService
             {
                 Debug.WriteLine($"Market stream error for {key.Symbol}: {ex.Message}");
             }
+
             try { await Task.Delay(_reconnectDelay, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
         }
@@ -324,8 +358,8 @@ public sealed class MarketDataService : IMarketDataService
         {
             await EnsureInitialHistoryCoreAsync(key, initialHistory, ct);
         }
-            else
-            {
+        else
+        {
             await EnsureRightEdgeCoreAsync(key, ct);
         }
     }
@@ -345,6 +379,7 @@ public sealed class MarketDataService : IMarketDataService
             key.Timeframe,
             initialHistory,
             ct);
+
         ct.ThrowIfCancellationRequested();
 
         if (initial == null || initial.Length == 0)
@@ -359,34 +394,52 @@ public sealed class MarketDataService : IMarketDataService
     private async Task EnsureRightEdgeCoreAsync(CandleCacheKey key, CancellationToken ct)
     {
         var snapshot = _store.GetSeries(key).GetSnapshot();
-        if (snapshot.Count == 0) return;
+
+        if (snapshot.Count == 0)
+            return;
+
         var recent = await _exchangeService.GetCandlesAsync(key.Exchange, key.Symbol, key.Timeframe,
             null, 3, ct).ConfigureAwait(false);
+
         ct.ThrowIfCancellationRequested();
-        if (recent.Length == 0) return;
+
+        if (recent.Length == 0)
+            return;
+
         var known = snapshot[snapshot.Count - 1].Timestamp;
         await CatchUpBeforeAsync(key, known, recent[^1].Timestamp, ct).ConfigureAwait(false);
+
         foreach (var candle in recent) _store.UpdateLive(key, candle, out _);
     }
 
     /// <summary>Walks backwards to the known right edge. Trading breaks are not missing bars.</summary>
     private async Task CatchUpBeforeAsync(CandleCacheKey key, long knownTimestamp, long beforeExclusive, CancellationToken ct)
     {
-        if (beforeExclusive <= knownTimestamp) return;
+        if (beforeExclusive <= knownTimestamp)
+            return;
+
         var collected = new SortedDictionary<long, Candle>();
         var before = beforeExclusive;
+
         while (before > knownTimestamp)
         {
             var candles = await _exchangeService.GetCandlesAsync(key.Exchange, key.Symbol, key.Timeframe,
                 DateTimeOffset.FromUnixTimeMilliseconds(before), CandleSeries.CandleChunkSize, ct).ConfigureAwait(false);
+
             ct.ThrowIfCancellationRequested();
             var earlier = candles.Where(c => c.Timestamp < before).OrderBy(c => c.Timestamp).ToArray();
-            if (earlier.Length == 0) break;
+
+            if (earlier.Length == 0)
+                break;
+
             foreach (var candle in earlier.Where(c => c.Timestamp >= knownTimestamp))
                 collected[candle.Timestamp] = candle;
+
             before = earlier[0].Timestamp;
         }
+
         ct.ThrowIfCancellationRequested();
+
         foreach (var candle in collected.Values) _store.UpdateLive(key, candle, out _);
     }
 
@@ -401,6 +454,7 @@ public sealed class MarketDataService : IMarketDataService
 
             gate = new SemaphoreSlim(1, 1);
             _keyLocks[key] = gate;
+
             return gate;
         }
     }

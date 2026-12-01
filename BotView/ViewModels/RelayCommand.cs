@@ -12,6 +12,7 @@ namespace BotView.ViewModels
             : this(_ =>
             {
                 execute();
+
                 return Task.CompletedTask;
             })
         {
@@ -21,6 +22,7 @@ namespace BotView.ViewModels
             : this(parameter =>
             {
                 execute(parameter);
+
                 return Task.CompletedTask;
             }, canExecute)
         {

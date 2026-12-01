@@ -37,15 +37,19 @@ namespace BotView
 
         // Доступ к конфигурации бирж через статический класс
         public static List<string> AvailableExchanges => ExchangeConfig.AvailableExchanges;
+
         public static List<string> ActiveExchanges => ExchangeConfig.GetActiveExchanges();
+
         public static List<string> SupportedTimeframes => ExchangeConfig.SupportedTimeframes;
+
         public static List<string> DefaultSymbols => ExchangeConfig.DefaultSymbols;
+
         public static ApplicationDefaults Defaults => ExchangeConfig.Defaults;
 
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
-            
+
             // Инициализация сервисов при запуске приложения
             InitializeServices();
             CommandInput = new BookCommandInputRouter();
@@ -98,8 +102,9 @@ namespace BotView
             {
                 // Логирование ошибки инициализации
                 System.Diagnostics.Debug.WriteLine($"Failed to initialize services: {ex.Message}");
-				System.Diagnostics.Debug.WriteLine($"Failed to initialize services: {ex.StackTrace}");
-				throw ex;
+                System.Diagnostics.Debug.WriteLine($"Failed to initialize services: {ex.StackTrace}");
+
+                throw ex;
 
                 // В случае ошибки создаем базовые сервисы
                 //DataProviderLogger = new ConsoleDataProviderLogger();
@@ -122,11 +127,13 @@ namespace BotView
             {
                 MarketDataService.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
+
             if (ExchangeService != null)
                 ExchangeService.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
             QuoteHttpClient.Dispose();
             CoinInfoHttpClient.Dispose();
-            
+
             base.OnExit(e);
         }
     }

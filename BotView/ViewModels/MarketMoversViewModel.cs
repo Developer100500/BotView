@@ -23,6 +23,7 @@ public sealed class MarketMoversViewModel : INotifyPropertyChanged, IDisposable
 
     public ObservableCollection<MarketMover> Losers { get; } = new();
     public ObservableCollection<MarketMover> Gainers { get; } = new();
+
     public string StatusText
     {
         get => _statusText;
@@ -37,35 +38,48 @@ public sealed class MarketMoversViewModel : INotifyPropertyChanged, IDisposable
 
     public Task SetExchangeAsync(string exchange)
     {
-        if (_disposed) return Task.CompletedTask;
+        if (_disposed)
+            return Task.CompletedTask;
+
         _exchange = exchange;
         var previous = _request;
         _request = null;
         previous?.Cancel();
         Losers.Clear();
         Gainers.Clear();
+
         return RefreshAsync();
     }
 
     public async Task RefreshAsync()
     {
-        if (_disposed || _request is not null || string.IsNullOrEmpty(_exchange)) return;
+        if (_disposed || _request is not null || string.IsNullOrEmpty(_exchange))
+            return;
+
         var source = new CancellationTokenSource();
         var ct = source.Token;
         _request = source;
         StatusText = "Loading top 10…";
+
         try
         {
             var movers = await _service.GetMarketMoversAsync(_exchange, ct);
-            if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(_request, source)) return;
+
+            if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(_request, source))
+                return;
+
             Losers.Clear();
+
             foreach (var mover in movers.Where(m => m.ChangePercent < 0)
                          .OrderBy(m => m.ChangePercent).ThenBy(m => m.Symbol, StringComparer.OrdinalIgnoreCase).Take(10))
                 Losers.Add(mover);
+
             Gainers.Clear();
+
             foreach (var mover in movers.Where(m => m.ChangePercent > 0)
                          .OrderByDescending(m => m.ChangePercent).ThenBy(m => m.Symbol, StringComparer.OrdinalIgnoreCase).Take(10))
                 Gainers.Add(mover);
+
             StatusText = $"Updated {DateTime.Now:HH:mm} · USDT";
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -77,7 +91,9 @@ public sealed class MarketMoversViewModel : INotifyPropertyChanged, IDisposable
         }
         finally
         {
-            if (ReferenceEquals(_request, source)) _request = null;
+            if (ReferenceEquals(_request, source))
+                _request = null;
+
             source.Dispose();
         }
     }

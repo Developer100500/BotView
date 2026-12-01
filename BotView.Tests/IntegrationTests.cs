@@ -82,7 +82,7 @@ namespace BotView.Tests
             Assert.IsType<Candle[]>(result);
             Assert.True(result.Length > 0, "Should return at least one candle");
             Assert.True(result.Length <= 10, "Should not return more than requested limit");
-            
+
             // Verify data integrity
             foreach (var candle in result)
             {
@@ -96,7 +96,7 @@ namespace BotView.Tests
             // Verify time ordering (candles should be in chronological order)
             for (int i = 1; i < result.Length; i++)
             {
-                Assert.True(result[i].Timestamp >= result[i-1].Timestamp,
+                Assert.True(result[i].Timestamp >= result[i - 1].Timestamp,
                     "Candles should be in chronological order");
             }
         }
@@ -111,9 +111,10 @@ namespace BotView.Tests
             Assert.IsType<Candle[]>(result);
             Assert.True(result.Length > 0, "Should return at least one candle");
             Assert.True(result.Length <= 5, "Should not return more than requested limit");
-            
+
             // Verify basic data structure
             var firstCandle = result[0];
+
             Assert.True(firstCandle.Timestamp > 0);
             Assert.True(firstCandle.High >= firstCandle.Low);
             Assert.True(firstCandle.Volume >= 0);
@@ -181,7 +182,7 @@ namespace BotView.Tests
         public async Task GetCandlestickDataAsync_InvalidSymbol_ThrowsExchangeException()
         {
             // Act & Assert
-            await Assert.ThrowsAsync<ExchangeException>(() => 
+            await Assert.ThrowsAsync<ExchangeException>(() =>
                 _exchangeService.GetCandlestickDataAsync("binance", "INVALID/SYMBOL", "1h", 10));
         }
 
@@ -201,20 +202,22 @@ namespace BotView.Tests
             // Act
             var stopwatch1 = System.Diagnostics.Stopwatch.StartNew();
             var result1 = await _exchangeService.GetCandlestickDataAsync(exchange, symbol, timeframe, limit);
+
             stopwatch1.Stop();
 
             var stopwatch2 = System.Diagnostics.Stopwatch.StartNew();
             var result2 = await _exchangeService.GetCandlestickDataAsync(exchange, symbol, timeframe, limit);
+
             stopwatch2.Stop();
 
             // Assert
             Assert.Same(result1, result2);
             Assert.Equal(result1.Length, result2.Length);
-            
+
             // Second call should be significantly faster due to caching
             // Allow some tolerance for timing variations
-            Assert.True(stopwatch2.ElapsedMilliseconds < stopwatch1.ElapsedMilliseconds / 2 || 
-                       stopwatch2.ElapsedMilliseconds < 50, 
+            Assert.True(stopwatch2.ElapsedMilliseconds < stopwatch1.ElapsedMilliseconds / 2 ||
+                       stopwatch2.ElapsedMilliseconds < 50,
                        $"Second call should be faster. First: {stopwatch1.ElapsedMilliseconds}ms, Second: {stopwatch2.ElapsedMilliseconds}ms");
         }
 
@@ -226,7 +229,7 @@ namespace BotView.Tests
         public async Task FullDataFlow_BinanceToChart_CompletesSuccessfully()
         {
             // This test verifies the complete data flow from API to chart-ready format
-            
+
             // Act - Get data from exchange
             var candlestickData = await _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", "1h", 20);
 
@@ -240,6 +243,7 @@ namespace BotView.Tests
             {
                 // Test GetDateTime() method works correctly
                 var dateTime = candle.GetDateTime();
+
                 Assert.True(dateTime > DateTime.MinValue);
                 Assert.True(dateTime < DateTime.UtcNow.AddDays(1)); // Should not be in the future
 
@@ -253,7 +257,7 @@ namespace BotView.Tests
             // Verify time range consistency
             var firstCandleTime = candlestickData[0].GetDateTime();
             var lastCandleTime = candlestickData[candlestickData.Length - 1].GetDateTime();
-            
+
             Assert.True(firstCandleTime <= lastCandleTime);
         }
 
@@ -261,7 +265,7 @@ namespace BotView.Tests
         public async Task FullDataFlow_MultipleExchanges_ConsistentFormat()
         {
             // This test verifies that data from different exchanges has consistent format
-            
+
             // Act - Get data from multiple exchanges
             var binanceData = await _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", "1d", 3);
             var bybitData = await _exchangeService.GetCandlestickDataAsync("bybit", "BTC/USDT", "1d", 3);
@@ -278,11 +282,11 @@ namespace BotView.Tests
 
             Assert.True(binanceCandle.Timestamp > 0);
             Assert.True(bybitCandle.Timestamp > 0);
-            
+
             // Both should have valid DateTime conversion
             var binanceDateTime = binanceCandle.GetDateTime();
             var bybitDateTime = bybitCandle.GetDateTime();
-            
+
             Assert.True(binanceDateTime > DateTime.MinValue);
             Assert.True(bybitDateTime > DateTime.MinValue);
         }
@@ -297,14 +301,15 @@ namespace BotView.Tests
             // Act
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             var result = await _exchangeService.GetCandlestickDataAsync("binance", "BTC/USDT", "1h", 500);
+
             stopwatch.Stop();
 
             // Assert
             Assert.True(result.Length > 0);
             Assert.True(result.Length <= 500);
-            
+
             // Should complete within 30 seconds (generous timeout for network operations)
-            Assert.True(stopwatch.ElapsedMilliseconds < 30000, 
+            Assert.True(stopwatch.ElapsedMilliseconds < 30000,
                 $"Large dataset retrieval took too long: {stopwatch.ElapsedMilliseconds}ms");
         }
 

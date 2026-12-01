@@ -6,6 +6,7 @@ internal sealed class QuikOrderEventBuffer
     private readonly object _sync = new();
     private readonly Dictionary<(string? Firm, string Account, string Client, OrderReference Reference), Entry> _events = [];
     private long _version;
+
     private sealed record Entry(long Version, OrderSnapshot Order);
 
     internal long Version { get { lock (_sync) return _version; } }
@@ -16,9 +17,13 @@ internal sealed class QuikOrderEventBuffer
         lock (_sync)
         {
             var key = (firm, account, client, order.Reference);
+
             if (_events.TryGetValue(key, out var prior) && TradingAccountSession.Terminal(prior.Order.State) &&
-                !TradingAccountSession.Terminal(order.State)) return;
+                !TradingAccountSession.Terminal(order.State))
+                return;
+
             _events[key] = new(++_version, order);
+
             if (_events.Count > 2000)
             {
                 foreach (var expired in _events.OrderBy(p => p.Value.Version).Take(500).Select(p => p.Key).ToArray())
@@ -32,6 +37,7 @@ internal sealed class QuikOrderEventBuffer
         IEnumerable<OrderSnapshot> snapshot, long started)
     {
         var result = snapshot.ToDictionary(o => o.Reference);
+
         lock (_sync)
         {
             foreach (var pair in _events.Where(p => (p.Value.Version > started || TradingAccountSession.Terminal(p.Value.Order.State)) && p.Key.Account == route.TradeAccount &&
@@ -39,6 +45,7 @@ internal sealed class QuikOrderEventBuffer
                 p.Key.Reference.Instrument == instrument))
                 result[pair.Key.Reference] = pair.Value.Order;
         }
+
         return result.Values.ToArray();
     }
 }

@@ -6,76 +6,82 @@ using Newtonsoft.Json.Linq;
 
 namespace BotView.Services.Persistence
 {
-	internal class JsonService
-	{
-		public string FilePath { get; }
+    internal class JsonService
+    {
+        public string FilePath { get; }
 
-		public JsonService(string filePath)
-		{
-			FilePath = filePath;
-		}
+        public JsonService(string filePath)
+        {
+            FilePath = filePath;
+        }
 
-		/// <summary>Сохраняет JObject в файл</summary>
-		public void Save(JObject data)
-		{
-			string? directory = Path.GetDirectoryName(FilePath);
-			if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-				Directory.CreateDirectory(directory);
+        /// <summary>Сохраняет JObject в файл</summary>
+        public void Save(JObject data)
+        {
+            string? directory = Path.GetDirectoryName(FilePath);
 
-			string json = data.ToString(Formatting.Indented);
-			File.WriteAllText(FilePath, json);
-		}
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                Directory.CreateDirectory(directory);
 
-		/// <summary>Загружает JObject из файла</summary>
-		public JObject? Load()
-		{
-			if (!File.Exists(FilePath))
-				return null;
+            string json = data.ToString(Formatting.Indented);
+            File.WriteAllText(FilePath, json);
+        }
 
-			string json = File.ReadAllText(FilePath);
-			return JObject.Parse(json);
-		}
+        /// <summary>Загружает JObject из файла</summary>
+        public JObject? Load()
+        {
+            if (!File.Exists(FilePath))
+                return null;
 
-		/// <summary>Сохраняет массив JObject в файл</summary>
-		public void SaveArray(JArray data)
-		{
-			string? directory = Path.GetDirectoryName(FilePath);
-			if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-				Directory.CreateDirectory(directory);
+            string json = File.ReadAllText(FilePath);
 
-			string json = data.ToString(Formatting.Indented);
-			File.WriteAllText(FilePath, json);
-		}
+            return JObject.Parse(json);
+        }
 
-		/// <summary>Загружает JArray из файла</summary>
-		public JArray? LoadArray()
-		{
-			if (!File.Exists(FilePath))
-				return null;
+        /// <summary>Сохраняет массив JObject в файл</summary>
+        public void SaveArray(JArray data)
+        {
+            string? directory = Path.GetDirectoryName(FilePath);
 
-			string json = File.ReadAllText(FilePath);
-			return JArray.Parse(json);
-		}
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                Directory.CreateDirectory(directory);
 
-		/// <summary>Асинхронно сохраняет массив JObject в файл</summary>
-		public async Task SaveArrayAsync(JArray data)
-		{
-			string? directory = Path.GetDirectoryName(FilePath);
-			if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-				Directory.CreateDirectory(directory);
+            string json = data.ToString(Formatting.Indented);
+            File.WriteAllText(FilePath, json);
+        }
 
-			string json = data.ToString(Formatting.Indented);
-			await File.WriteAllTextAsync(FilePath, json).ConfigureAwait(false);
-		}
+        /// <summary>Загружает JArray из файла</summary>
+        public JArray? LoadArray()
+        {
+            if (!File.Exists(FilePath))
+                return null;
 
-		/// <summary>Асинхронно загружает JArray из файла</summary>
-		public async Task<JArray?> LoadArrayAsync()
-		{
-			if (!File.Exists(FilePath))
-				return null;
+            string json = File.ReadAllText(FilePath);
 
-			string json = await File.ReadAllTextAsync(FilePath).ConfigureAwait(false);
-			return JArray.Parse(json);
-		}
-	}
+            return JArray.Parse(json);
+        }
+
+        /// <summary>Асинхронно сохраняет массив JObject в файл</summary>
+        public async Task SaveArrayAsync(JArray data)
+        {
+            string? directory = Path.GetDirectoryName(FilePath);
+
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                Directory.CreateDirectory(directory);
+
+            string json = data.ToString(Formatting.Indented);
+            await File.WriteAllTextAsync(FilePath, json).ConfigureAwait(false);
+        }
+
+        /// <summary>Асинхронно загружает JArray из файла</summary>
+        public async Task<JArray?> LoadArrayAsync()
+        {
+            if (!File.Exists(FilePath))
+                return null;
+
+            string json = await File.ReadAllTextAsync(FilePath).ConfigureAwait(false);
+
+            return JArray.Parse(json);
+        }
+    }
 }

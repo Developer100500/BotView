@@ -16,7 +16,13 @@ public sealed class QuikInstrumentProviderTests
     {
         var client = new FakeQuikClient();
         var created = 0;
-        await using var provider = new QuikInstrumentProvider(() => { created++; return client; });
+        await using var provider = new QuikInstrumentProvider(() =>
+        {
+            created++;
+
+            return client;
+        });
+
         Assert.Equal(0, created);
         Assert.Empty(provider.Definition.SupportedTimeframes);
 
@@ -26,6 +32,7 @@ public sealed class QuikInstrumentProviderTests
         Assert.Equal(3, instruments.Count);
         Assert.Equal(new[] { "TQBR", "TQOB", "SPBFUT" }, client.RequestedClasses);
         var share = Assert.Single(instruments, i => i.Key.Market == "shares");
+
         Assert.Equal(new("MOEX", "shares", "TQBR", "SAME"), share.Key);
         Assert.Equal("TQBR:SAME", share.Symbol);
         Assert.Equal("Sberbank", share.Name);
@@ -35,6 +42,7 @@ public sealed class QuikInstrumentProviderTests
         Assert.Equal(PriceQuotation.CurrencyPerUnit, share.PriceQuotation);
         Assert.Equal(PriceQuotation.PercentOfFaceValue, instruments.Single(i => i.Key.Market == "bonds").PriceQuotation);
         var futures = instruments.Single(i => i.Key.Market == "futures");
+
         Assert.Equal(QuantityUnit.Contracts, futures.QuantityUnit);
         Assert.Equal(PriceQuotation.Points, futures.PriceQuotation);
         Assert.Null(futures.TickValue);
@@ -58,6 +66,7 @@ public sealed class QuikInstrumentProviderTests
         var client = new FakeQuikClient { Classes = [available] };
         await using var provider = new QuikInstrumentProvider(() => client);
         var result = await provider.GetInstrumentsAsync(Ct);
+
         Assert.Equal(available == "TQOB" ? 1 : 0, result.Count);
         Assert.DoesNotContain("SPBOPT", client.RequestedClasses);
     }
@@ -68,12 +77,14 @@ public sealed class QuikInstrumentProviderTests
         var client = new FakeQuikClient { Connected = false };
         await using var provider = new QuikInstrumentProvider(() => client);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetInstrumentsAsync(Ct));
+
         Assert.Contains("not connected", error.Message);
         Assert.Empty(client.RequestedClasses);
         Assert.True(client.Disposed);
 
         client = new FakeQuikClient { DisconnectAfterCatalog = true };
         error = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetInstrumentsAsync(Ct));
+
         Assert.Contains("lost", error.Message);
         Assert.True(client.Disposed);
     }
@@ -90,6 +101,7 @@ public sealed class QuikInstrumentProviderTests
         await first.ClassesStarted.Task.WaitAsync(TimeSpan.FromSeconds(3), Ct);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+
         Assert.True(first.Disposed);
         Assert.Equal(3, (await provider.GetInstrumentsAsync(Ct)).Count);
         Assert.Equal(2, calls);
@@ -103,6 +115,7 @@ public sealed class QuikInstrumentProviderTests
         var calls = 0;
         await using var provider = new QuikInstrumentProvider(() => ++calls == 1 ? failed : next);
         var error = await Assert.ThrowsAsync<TimeoutException>(() => provider.GetInstrumentsAsync(Ct));
+
         Assert.Contains("QuikSharp.lua", error.Message);
         Assert.True(failed.Disposed);
         Assert.Equal(3, (await provider.GetInstrumentsAsync(Ct)).Count);
@@ -117,6 +130,7 @@ public sealed class QuikInstrumentProviderTests
         await client.ClassesStarted.Task.WaitAsync(TimeSpan.FromSeconds(3), Ct);
         await provider.DisposeAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+
         Assert.True(client.Disposed);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => provider.GetInstrumentsAsync(Ct));
     }
@@ -125,6 +139,7 @@ public sealed class QuikInstrumentProviderTests
     public async Task InstrumentOnlyProviderWorksInTheRegistryAndRejectsAllCandlePaths()
     {
         await using var exchange = new ExchangeService([new QuikInstrumentProvider(() => new FakeQuikClient())], maxRetryAttempts: 1);
+
         Assert.Equal("quik", Assert.Single(exchange.GetExchanges()).Id);
         Assert.Equal(3, (await exchange.GetAvailableSymbolsAsync("QUIK", Ct)).Count);
         await Assert.ThrowsAsync<NotSupportedException>(() => exchange.GetCandlestickDataAsync("quik", "TQBR:SAME", "1m"));
@@ -143,9 +158,11 @@ public sealed class QuikInstrumentProviderTests
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
+
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var client = new QuikSharpCatalogClient(new() { Port = port, RequestTimeoutSeconds = 1 });
+
             try
             {
                 await Assert.ThrowsAsync<TimeoutException>(() => client.IsConnectedAsync(Ct));
@@ -160,8 +177,10 @@ public sealed class QuikInstrumentProviderTests
     {
         if (Environment.GetEnvironmentVariable("BOTVIEW_LIVE_QUIK") != "1")
             Assert.Skip("Set BOTVIEW_LIVE_QUIK=1 and start QUIK with QuikSharp.lua to check the live catalog.");
+
         await using var provider = new QuikInstrumentProvider();
         var instruments = await provider.GetInstrumentsAsync(Ct);
+
         Assert.NotEmpty(instruments);
         Assert.All(instruments, i => Assert.Contains(i.Key.Board, new[] { "TQBR", "TQOB", "SPBFUT" }));
     }
@@ -180,21 +199,35 @@ public sealed class QuikInstrumentProviderTests
 
         public Task<bool> IsConnectedAsync(CancellationToken ct) =>
             Task.FromResult(Connected && !(DisconnectAfterCatalog && ++_connectionChecks > 1));
+
         public async Task<string[]> GetClassesAsync(CancellationToken ct)
         {
             ClassesStarted.TrySetResult();
-            if (Failure is not null) throw Failure;
-            if (BlockClasses) await Task.Delay(Timeout.Infinite, ct);
+
+            if (Failure is not null)
+                throw Failure;
+            if (BlockClasses)
+                await Task.Delay(Timeout.Infinite, ct);
+
             return Classes;
         }
+
         public Task<string[]> GetSecuritiesAsync(string classCode, CancellationToken ct)
         {
             RequestedClasses.Add(classCode);
+
             return Task.FromResult(new[] { "SAME", "SAME", "" });
         }
+
         public Task<QuikSecurityDescription> GetSecurityAsync(string classCode, string code, CancellationToken ct) =>
             Task.FromResult(new QuikSecurityDescription(classCode == "TQBR" ? "Sberbank" : "",
                 classCode == "TQOB" ? "Full bond name" : "", 10, 0.01));
-        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+
+            return ValueTask.CompletedTask;
+        }
     }
 }

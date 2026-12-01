@@ -26,6 +26,7 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
 
     /// <summary>The latest formatted futures price, or an em dash when the quote is unavailable.</summary>
     public string PriceText { get => _priceText; private set => Set(ref _priceText, value); }
+
     //public string DirectionText { get => _directionText; private set => Set(ref _directionText, value); }
 
     /// <summary>The change in points and percent from the 9:30 a.m. New York open or the previous close.</summary>
@@ -51,7 +52,9 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
         try
         {
             MarketQuote quote = await _provider.GetQuoteAsync(Symbol, _lifetime.Token);
-            if (_disposed) return;
+
+            if (_disposed)
+                return;
 
             PriceText = quote.LastPrice.ToString("N2", DisplayCulture);
 
@@ -68,8 +71,12 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
             }
             else
             {
-                ChangeColor = movement.ChangePoints > 0 ? "#22C55E" :
-                    movement.ChangePoints < 0 ? "#EF4444" : "#94A3B8";
+                ChangeColor = movement.ChangePoints switch
+                {
+                    > 0 => "#22C55E",
+                    < 0 => "#EF4444",
+                    _ => "#94A3B8"
+                };
                 ChangeText = $"{movement.ChangePoints.ToString("+0.00;-0.00;0.00", DisplayCulture)} pts. " +
                     $"({movement.ChangePercent.ToString("+0.00;-0.00;0.00", DisplayCulture)}%)";
             }
@@ -83,7 +90,9 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex)
         {
-            if (_disposed) return;
+            if (_disposed)
+                return;
+
             PriceText = "—";
             //DirectionText = "Котировка недоступна";
             ChangeText = "—";
@@ -98,7 +107,9 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
+
         _disposed = true;
         _lifetime.Cancel();
         _lifetime.Dispose();
@@ -106,7 +117,9 @@ public sealed class FuturesQuoteViewModel : INotifyPropertyChanged, IDisposable
 
     private void Set(ref string field, string value, [CallerMemberName] string? name = null)
     {
-        if (field == value) return;
+        if (field == value)
+            return;
+
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }

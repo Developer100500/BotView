@@ -11,7 +11,7 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
     private readonly Lazy<ccxt.Exchange> _client;
     private readonly TimeSpan _pollInterval;
     private readonly SemaphoreSlim _instrumentGate = new(1, 1);
-    private Instrument[]? _instruments;
+    private TradingInstrument[]? _instruments;
 
     public ExchangeDefinition Definition { get; }
 
@@ -23,7 +23,10 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
     {
         Definition = definition;
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
-        if (_pollInterval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(pollInterval));
+
+        if (_pollInterval <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(pollInterval));
+
         _client = new Lazy<ccxt.Exchange>(() => CreateClient(definition.Id));
     }
 
@@ -37,28 +40,34 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
     };
 
     /// <summary>Loads the active spot catalog, preserving native quantity, price precision and limits.</summary>
-    public async Task<IReadOnlyList<Instrument>> GetInstrumentsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<TradingInstrument>> GetInstrumentsAsync(CancellationToken ct = default)
     {
         await _instrumentGate.WaitAsync(ct).ConfigureAwait(false);
+
         try
         {
-            if (_instruments is not null) return _instruments;
+            if (_instruments is not null)
+                return _instruments;
+
             var markets = await _client.Value.LoadMarkets().WaitAsync(ct).ConfigureAwait(false);
+
             ct.ThrowIfCancellationRequested();
             _instruments = markets.Values.Where(m => m.active != false && m.spot == true &&
                     !string.IsNullOrWhiteSpace(m.symbol))
                 .Select(m => MapInstrument(m, Definition.Name, Convert.ToInt32(_client.Value.precisionMode)))
                 .DistinctBy(m => m.Symbol, StringComparer.OrdinalIgnoreCase)
                 .OrderBy(m => m.Symbol, StringComparer.OrdinalIgnoreCase).ToArray();
+
             return _instruments;
         }
         finally { _instrumentGate.Release(); }
     }
 
     /// <summary>Maps the native spot or contract listing, units, settlement and known precision/limits.</summary>
-    internal static Instrument MapInstrument(ccxt.MarketInterface market, string venue, int precisionMode)
+    internal static TradingInstrument MapInstrument(ccxt.MarketInterface market, string venue, int precisionMode)
     {
         var isContract = market.contract == true;
+
         if (!isContract && market.spot != true)
         {
             throw new NotSupportedException("The CCXT market does not describe a spot or contract listing.");
@@ -72,7 +81,7 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
         var contractSize = isContract ? DecimalValue(market.contractSize) : null;
         var settlementCurrency = isContract ? market.settle : market.quote;
 
-        return new Instrument(
+        return new TradingInstrument(
             new InstrumentKey(venue, instrumentMarket, "", market.symbol!), market.symbol!, market.symbol!, market.quote,
             PriceStep: PrecisionStep(market.precision?.price, precisionMode),
             QuantityUnit: quantityUnit, PriceQuotation: priceQuotation,
@@ -86,18 +95,26 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
     /// <summary>Converts fixed tick/decimal-place precision; significant digits have no fixed step.</summary>
     private static decimal? PrecisionStep(double? precision, int mode)
     {
-        if (!precision.HasValue || !double.IsFinite(precision.Value)) return null;
-        if (mode == 4) return DecimalValue(precision) is > 0 and var step ? step : null;
-        if (mode != 2 || precision.Value != Math.Truncate(precision.Value) || precision.Value is < -28 or > 28) return null;
+        if (!precision.HasValue || !double.IsFinite(precision.Value))
+            return null;
+        if (mode == 4)
+            return DecimalValue(precision) is > 0 and var step ? step : null;
+        if (mode != 2 || precision.Value != Math.Truncate(precision.Value) || precision.Value is < -28 or > 28)
+            return null;
+
         var result = 1m;
+
         for (var i = 0; i < Math.Abs(precision.Value); i++) result = precision.Value > 0 ? result / 10 : result * 10;
+
         return result;
     }
 
     /// <summary>Leaves absent, nonfinite and out-of-range metadata unknown.</summary>
     private static decimal? DecimalValue(double? value)
     {
-        if (!value.HasValue || !double.IsFinite(value.Value)) return null;
+        if (!value.HasValue || !double.IsFinite(value.Value))
+            return null;
+
         try { return (decimal)value.Value; }
         catch (OverflowException) { return null; }
     }
@@ -105,38 +122,60 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
     public async Task<Candle[]> GetCandlesAsync(InstrumentKey instrument, string timeframe,
         DateTimeOffset? beforeExclusive, int limit, CancellationToken ct = default)
     {
-        if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
-        if (!Definition.SupportsTimeframe(timeframe)) throw new NotSupportedException($"Unsupported timeframe '{timeframe}'.");
+        if (limit <= 0)
+            throw new ArgumentOutOfRangeException(nameof(limit));
+        if (!Definition.SupportsTimeframe(timeframe))
+            throw new NotSupportedException($"Unsupported timeframe '{timeframe}'.");
         if (instrument.Venue != Definition.Name || instrument.Market != "spot" || instrument.Board != "")
             throw new NotSupportedException("This CCXT connection provides spot candles only.");
+
         var result = new SortedDictionary<long, Candle>();
         var before = beforeExclusive?.ToUnixTimeMilliseconds();
         var pageLimit = Definition.Id switch { "okx" => 100, "kraken" => 720, _ => 1000 };
+
         while (result.Count < limit)
         {
             ct.ThrowIfCancellationRequested();
             var requested = Definition.Id == "kraken" ? pageLimit : Math.Min(pageLimit, limit - result.Count);
             var parameters = new Dictionary<string, object>();
+
             // CCXT 4.5.84 maps until to Binance endTime, Bybit end and OKX after.
             if (before.HasValue && Definition.Id != "kraken")
             {
                 parameters["until"] = Definition.Id == "okx" ? before.Value : before.Value - 1;
-                if (Definition.Id == "okx") parameters["type"] = "HistoryCandles";
+
+                if (Definition.Id == "okx")
+                    parameters["type"] = "HistoryCandles";
             }
+
             var rows = await _client.Value.FetchOHLCV(instrument.SecurityId, timeframe, null, requested, parameters)
                 .WaitAsync(ct).ConfigureAwait(false);
+
             ct.ThrowIfCancellationRequested();
-            if (rows.Count == 0) break;
+
+            if (rows.Count == 0)
+                break;
+
             var candles = CcxtCandleConverter.ConvertFromCCXT(rows, timeframe);
             var earlier = candles.Where(c => !before.HasValue || c.Timestamp < before.Value).ToArray();
-            if (earlier.Length == 0) break;
+
+            if (earlier.Length == 0)
+                break;
+
             foreach (var candle in earlier) result[candle.Timestamp] = candle;
+
             var nextBefore = earlier.Min(c => c.Timestamp);
-            if (before.HasValue && nextBefore >= before.Value) break;
+
+            if (before.HasValue && nextBefore >= before.Value)
+                break;
+
             before = nextBefore;
+
             // Kraken exposes only its recent OHLC window; another request cannot extend it.
-            if (Definition.Id == "kraken") break;
+            if (Definition.Id == "kraken")
+                break;
         }
+
         return result.Values.TakeLast(limit).ToArray();
     }
 
@@ -146,9 +185,11 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
         while (!ct.IsCancellationRequested)
         {
             var candles = await GetCandlesAsync(instrument, timeframe, null, 3, ct).ConfigureAwait(false);
+
             for (var i = 0; i < candles.Length; i++)
                 yield return new CandleUpdate(candles[i], IsClosed: i < candles.Length - 1 ||
                     candles[i].OpenTimeUtc + MarketCatalog.GetTimeframe(timeframe).Duration <= DateTimeOffset.UtcNow);
+
             await Task.Delay(_pollInterval, ct).ConfigureAwait(false);
         }
     }
@@ -159,12 +200,15 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
         var markets = await client.LoadMarkets().WaitAsync(ct).ConfigureAwait(false);
         var tickers = await client.FetchTickers(null!, new Dictionary<string, object> { ["type"] = "spot" })
             .WaitAsync(ct).ConfigureAwait(false);
+
         ct.ThrowIfCancellationRequested();
+
         return MarketMoversCalculator.Calculate(markets.Values, tickers.tickers);
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_client.IsValueCreated) await _client.Value.Close().ConfigureAwait(false);
+        if (_client.IsValueCreated)
+            await _client.Value.Close().ConfigureAwait(false);
     }
 }
