@@ -33,13 +33,13 @@ public sealed partial class OrderBookViewModel
         get
         {
             if (IsQuik)
-                return "QUIK · read-only";
+                return $"QUIK · {(MouseTrading ? "быстро" : _trading?.CanExecuteTrades == true ? "торговля" : "просмотр")}";
 
             return Environment == TradingEnvironment.Testnet ? "Testnet" : "MAINNET";
         }
     }
 
-    public bool IsQuik => Market is TradingMarket.MoexShares or TradingMarket.MoexFutures;
+    public bool IsQuik => MoexMarkets.IsMoex(Market);
 
     public bool IsFutures => Market is TradingMarket.UsdtFutures or TradingMarket.MoexFutures;
 
@@ -107,7 +107,23 @@ public sealed partial class OrderBookViewModel
                 .Select(p =>
                 {
                     if (IsQuik)
-                        return $"{p.Side}: {p.Quantity} {p.QuantityUnit} · average {p.AveragePrice?.ToString() ?? "?"}";
+                        {
+                        var mark = p.Side == PositionSide.Long ? _update?.Snapshot?.BestBid : _update?.Snapshot?.BestAsk;
+                        var valuation = mark is { } currentPrice
+                            ? _trading?.ValueOf(TradingInstrument, p.Quantity, currentPrice) : null;
+                        var initial = p.AveragePrice is > 0
+                            ? _trading?.ValueOf(TradingInstrument, p.Quantity, p.AveragePrice.Value) : null;
+                        var units = p.QuantityUnit == QuantityUnit.Lots && TradingMetadata?.LotSize is > 0
+                            ? $" ({Format(p.Quantity * TradingMetadata.LotSize)} шт.)" : "";
+                        var valueText = valuation is { } value ? $" · {Format(value.Amount)} {value.Currency}" : "";
+                        if (valuation is { } current && initial is { } entry && entry.Currency == current.Currency)
+                        {
+                            var pnl = (current.Amount - entry.Amount) * (p.Side == PositionSide.Long ? 1 : -1);
+                            valueText += $" · оценка PnL {Format(pnl)} {current.Currency}";
+                        }
+
+                        return $"{p.Side}: {p.Quantity} {p.QuantityUnit}{units} · средняя {p.AveragePrice?.ToString() ?? "—"}{valueText}";
+                    }
 
                     return $"{p.Side}: {p.Quantity} contracts · {p.Leverage}x · {p.MarginMode} · PnL {p.UnrealizedPnl?.Amount} USDT";
                 });
@@ -150,7 +166,46 @@ public sealed partial class OrderBookViewModel
 
     public bool IsTradeEditable => !_tradeBusy && !_bindingAccount;
 
-    public bool CanSelectMouseTrading => !IsQuik && !_disposed && IsLimitOrder && !_tradeBusy;
+    public bool CanSelectMouseTrading => !_disposed && IsLimitOrder && !_tradeBusy &&
+        (!IsQuik || _trading?.CanExecuteTrades == true);
+
+    public bool ShowCryptoFutures => IsFutures && !IsQuik;
+    public bool ShowPostOnly => !IsQuik;
+    public RelayCommand AuthorizeQuikCommand { get; private set; } = null!;
+    public string AuthorizeQuikText => _trading?.CanExecuteTrades == true ? "Отключить торговлю" : "Разрешить торговлю QUIK";
+    public string QuikConnectionText => IsQuik ? ConnectionId : "";
+
+    /// <summary>Changes account execution permission without submitting a transaction.</summary>
+    internal async Task ToggleQuikTradingAsync()
+    {
+        if (_trading is not { CanAuthorizeTrading: true } session)
+            return;
+
+        _tradeBusy = true;
+        Changed();
+
+        try
+        {
+            if (session.CanExecuteTrades)
+            {
+                _mouseTrading = false;
+                ReleaseHold();
+                session.DisarmAutomatic(TradingInstrument);
+                await session.AuthorizeTradingAsync(false, _stop.Token);
+            }
+            else
+            {
+                await session.AuthorizeTradingAsync(true, _stop.Token, TradingInstrument);
+                _tradeStatus = $"Счёт и класс {TradingInstrument.Board} сверены. Торговля разрешена.";
+            }
+        }
+        catch (Exception ex) { _tradeStatus = TradingErrorText.FromException(ex); }
+        finally
+        {
+            _tradeBusy = false;
+            Changed();
+        }
+    }
 
     /// <summary>Arms quick entry only for the current book and account.</summary>
     public bool MouseTrading
@@ -205,6 +260,25 @@ public sealed partial class OrderBookViewModel
         }
     }
 
+    private TradingInstrument? TradingMetadata => _trading?.GetOrderInputCalculator(TradingInstrument).Instrument;
+
+    public string QuikValuationText
+    {
+        get
+        {
+            if (!IsQuik || TradingMetadata is not { } metadata)
+                return "";
+
+            if (metadata.Key.Market == "bonds")
+                return $"Номинал {metadata.FaceValue?.ToString() ?? "—"} · НКД {metadata.AccruedInterest?.ToString() ?? "—"} {metadata.Currency}";
+
+            if (metadata.Key.Market == "futures")
+                return $"ГО Buy {metadata.BuyCollateral?.Amount.ToString() ?? "—"} · Sell {metadata.SellCollateral?.Amount.ToString() ?? "—"} {metadata.SettlementCurrency}";
+
+            return "";
+        }
+    }
+
     public string BalanceText
     {
         get
@@ -212,9 +286,9 @@ public sealed partial class OrderBookViewModel
             if (IsQuik)
             {
                 var balances = (_trading?.Current.Balance?.Balances ?? [])
-                    .Select(b => $"{b.Currency}: {b.Total} / free {b.Available}");
+                    .Select(b => $"{b.Currency}: {b.Total} · доступно {b.Available} · заблокировано {b.Reserved}");
                 var margins = (_trading?.Current.Balance?.Margins ?? [])
-                    .Select(m => $"{m.Currency}: margin available {m.AvailableFunds}");
+                    .Select(m => $"{m.Currency}: ГО {m.InitialMargin} · доступно {m.AvailableFunds} · вариационная маржа {m.VariationMargin}");
 
                 return string.Join(" · ", balances.Concat(margins));
             }
@@ -290,6 +364,10 @@ public sealed partial class OrderBookViewModel
     {
         get
         {
+            if (IsQuik)
+                return QuantityCurrency == OrderQuantityCurrency.Quote ? "Сумма (RUB)" :
+                    IsFutures ? "Количество (контракты)" : "Количество (лоты)";
+
             if (IsFutures && QuantityCurrency == OrderQuantityCurrency.Base)
                 return "Quantity (contracts)";
 
@@ -306,7 +384,8 @@ public sealed partial class OrderBookViewModel
 
     public bool IsLimitOrder => SelectedOrderType == OrderType.Limit;
 
-    public bool CanSelectQuantityCurrency => IsTradeEditable && IsLimitOrder;
+    public bool CanSelectQuantityCurrency => IsTradeEditable && IsLimitOrder &&
+        (!IsQuik || _trading?.Capabilities(TradingInstrument).HasFlag(TradingCapabilities.MonetaryQuantity) == true);
 
     /// <summary>Resets incompatible draft options and disables mouse trading when Market is selected.</summary>
     public OrderType SelectedOrderType
@@ -375,8 +454,6 @@ public sealed partial class OrderBookViewModel
 
         if (_disposed)
             return "The order book is closed.";
-        if (IsQuik)
-            return "QUIK: только чтение. Новые команды вызывают заглушки.";
         if (_tradeBusy)
             return "Waiting for the exchange response…";
         if (_bindingAccount)
@@ -384,25 +461,27 @@ public sealed partial class OrderBookViewModel
         if (_accountBindingError is not null)
             return _accountBindingError;
         if (_tradingManager is null || _selectedAccount is null || _trading is null)
-            return "Select an account with API keys.";
+            return IsQuik ? "Выберите торговый счёт QUIK." : "Select an account with API keys.";
         if (_managerRevision != _tradingManager.Revision)
             return "Account settings changed. Wait for the account to reconnect.";
         if (!_trading.Current.Connected)
             return "Reconnect the trading account.";
         if (!_trading.CanExecuteTrades)
-            return "The selected connection is read-only.";
+            return IsQuik ? "QUIK: только чтение. Разрешите торговлю в F8." : "The selected connection is read-only.";
 
         var account = _trading.Account;
         var instrument = TradingInstrument;
 
-        if (account.ConnectionId != _selectedAccount.Id.ToString() || account.Venue != Exchange ||
-            account.Environment != Environment || account.Market != Market)
+        if (account.ConnectionId != (IsQuik ? ConnectionId : _selectedAccount.Id.ToString()) ||
+            account.Venue != (IsQuik ? "MOEX" : Exchange) || account.Market != Market ||
+            !IsQuik && account.Environment != Environment)
         {
             return "The connected account does not match this order book.";
         }
 
-        if (instrument.Venue != Exchange || instrument.Market != (IsFutures ? "futures" : "spot") ||
-            instrument.SecurityId != Symbol || string.IsNullOrWhiteSpace(instrument.SecurityId))
+        if (IsQuik ? !MoexMarkets.Matches(instrument, Market) || instrument != _listedInstrument?.Key
+            : instrument.Venue != Exchange || instrument.Market != (IsFutures ? "futures" : "spot") ||
+              instrument.SecurityId != Symbol || string.IsNullOrWhiteSpace(instrument.SecurityId))
         {
             return "The trading instrument does not match this order book.";
         }
@@ -432,7 +511,14 @@ public sealed partial class OrderBookViewModel
             try
             {
                 var input = PreparedInput();
-                var unit = IsFutures ? "contracts" : Symbol.Split('/')[0];
+                var unit = IsQuik ? QuantityHeader : IsFutures ? "contracts" : Symbol.Split('/')[0];
+
+                if (IsQuik && IsLimitOrder)
+                {
+                    var estimate = _trading.ValueOf(TradingInstrument, input.Quantity, input.Price);
+                    return $"{Format(input.Quantity)} {unit} @ {Format(input.Price)} · " +
+                        (estimate is { } value ? $"{Format(value.Amount)} {value.Currency}" : "Оценка недоступна");
+                }
 
                 if (!IsLimitOrder)
                     return $"{Format(input.Quantity)} {unit} · Market; execution price is determined by the exchange";
@@ -504,6 +590,8 @@ public sealed partial class OrderBookViewModel
         Environment = environment;
         ApplyLeverageCommand = new RelayCommand(_ => ApplyLeverageAsync(), _ => CanApplyLeverage);
         ReconnectCommand = new RelayCommand(_ => BindAccountAsync(), _ => !_tradeBusy && !_bindingAccount && SelectedAccount is not null);
+        AuthorizeQuikCommand = new RelayCommand(_ => ToggleQuikTradingAsync(),
+            _ => IsQuik && IsTradeEditable && _trading is { CanAuthorizeTrading: true, Current.Connected: true });
         ReloadAccounts();
     }
 
@@ -521,7 +609,7 @@ public sealed partial class OrderBookViewModel
             var oldId = _selectedAccount?.Id;
             Accounts.Clear();
 
-            foreach (var profile in settings.Profiles.Where(p => p.Exchange == Exchange && p.Environment == Environment && p.Market == Market &&
+            foreach (var profile in settings.Profiles.Where(p => p.Exchange == Exchange && (IsQuik || p.Environment == Environment) && p.Market == Market &&
                 (!IsQuik || p.Quik is { } q && ConnectionId == $"quik:{q.Host}:{q.Port}"))) Accounts.Add(profile);
 
             _selectedAccount = Accounts.FirstOrDefault(p => p.Id == oldId)
@@ -536,6 +624,13 @@ public sealed partial class OrderBookViewModel
     {
         ReleaseHold();
         _trading?.DisarmAutomatic(TradingInstrument);
+
+        if (IsQuik && _trading is { CanExecuteTrades: true, CanAuthorizeTrading: true } prior)
+        {
+            try { await prior.AuthorizeTradingAsync(false, CancellationToken.None); }
+            catch (ObjectDisposedException) { }
+        }
+
         _mouseTrading = false;
         var generation = ++_accountGeneration;
         var revision = _managerRevision;
@@ -602,6 +697,14 @@ public sealed partial class OrderBookViewModel
             return;
 
         _hedged = _trading.Hedged;
+
+        if (IsQuik && !_trading.CanExecuteTrades && _mouseTrading)
+        {
+            _mouseTrading = false;
+            ReleaseHold();
+            _trading.DisarmAutomatic(TradingInstrument);
+        }
+
         _ownOrders = _trading.Current.Orders.Where(o => o.Reference.Instrument == TradingInstrument).ToArray();
     }
 
@@ -671,7 +774,8 @@ public sealed partial class OrderBookViewModel
     /// <summary>Updates settings used when explicitly enabling the quick trading switch.</summary>
     internal void UpdatePreferences(InstrumentCommandSettings settings)
     {
-        if (MouseTrading && (_preferences.StopLoss != settings.StopLoss || _preferences.TakeProfit != settings.TakeProfit ||
+        if (MouseTrading && (_preferences.AllowLocalQuikProtection != settings.AllowLocalQuikProtection ||
+            _preferences.StopLoss != settings.StopLoss || _preferences.TakeProfit != settings.TakeProfit ||
             _preferences.Trailing != settings.Trailing || _preferences.ProfitTrailing != settings.ProfitTrailing))
             _trading?.ArmProtection(TradingInstrument, settings);
 
@@ -696,7 +800,7 @@ public sealed partial class OrderBookViewModel
         var snapshot = _update?.Snapshot;
         var side = price > snapshot?.BestAsk ? "Long" : price < snapshot?.BestBid ? "Short" : "—";
 
-        return IsFutures && MouseTrading ? $"ПКМ · {side} · {price} · {DraftSummary}" : $"{price}";
+        return (IsFutures || IsQuik) && MouseTrading ? $"ПКМ · {side} · {price} · {DraftSummary}" : $"{price}";
     }
 
     /// <summary>Validates invocation against depth and account, using confirm for a frozen list of limit orders.</summary>
@@ -709,7 +813,7 @@ public sealed partial class OrderBookViewModel
             _exitQueued = false;
         }
 
-        if (!MouseTrading || IsQuik || _tradeBusy || _disposed || invocation.ProfileId != SelectedAccount?.Id ||
+        if (!MouseTrading || _tradeBusy || _disposed || invocation.ProfileId != SelectedAccount?.Id ||
             invocation.Instrument != TradingInstrument || invocation.Connection != ConnectionId)
             return;
 
@@ -764,7 +868,7 @@ public sealed partial class OrderBookViewModel
         {
             var reason = ValidateOrderInput(out var input, market: true);
 
-            if (!IsFutures || ReduceOnly || PostOnly || reason.Length != 0)
+            if (!_trading!.Capabilities(TradingInstrument).HasFlag(TradingCapabilities.HoldPosition) || ReduceOnly || PostOnly || reason.Length != 0)
             {
                 _tradeStatus = reason.Length > 0 ? reason : "Удержание доступно на фьючерсах без Post/Reduce.";
                 Changed();
@@ -790,7 +894,7 @@ public sealed partial class OrderBookViewModel
 
         if (command is BookCommand.TakeProfit or BookCommand.StopLoss)
         {
-            if (!IsFutures || invocation.Price is not > 0)
+            if (!_trading!.Capabilities(TradingInstrument).HasFlag(TradingCapabilities.StopLoss) || invocation.Price is not > 0)
             {
                 _tradeStatus = "Нужны фьючерсная позиция и цена под курсором";
                 Changed();
@@ -832,7 +936,7 @@ public sealed partial class OrderBookViewModel
             price = trigger;
             buy = trigger > snapshot.BestAsk;
 
-            if (!IsFutures || ReduceOnly || PostOnly || !buy && !(trigger < snapshot.BestBid))
+            if (!_trading!.Capabilities(TradingInstrument).HasFlag(TradingCapabilities.ConditionalOrders) || ReduceOnly || PostOnly || !buy && !(trigger < snapshot.BestBid))
             {
                 _tradeStatus = "Стоп-вход доступен на фьючерсах вне спреда без Post/Reduce.";
                 Changed();
@@ -879,6 +983,25 @@ public sealed partial class OrderBookViewModel
         var limit = IsLimitOrder && !marketOrder && trigger is null
             ? new LimitOrderRequest(instrument, side, input.Quantity, input.Price, PostOnly, ReduceOnly, SelectedPositionSide)
             : null;
+        ConditionalOrderRequest? conditional = null;
+        if (IsQuik && trigger is { } at)
+        {
+            decimal? stopLimit = null;
+            if (_preferences.Stop.Execution == StopExecution.Limit)
+            {
+                stopLimit = _preferences.Stop.LimitPrice ??
+                    (_preferences.Stop.Offset is > 0 ? at + (side == OrderSide.Buy ? 1 : -1) * _preferences.Stop.Offset : null);
+
+                if (stopLimit is not > 0 || (side == OrderSide.Buy ? stopLimit < at : stopLimit > at))
+                {
+                    _tradeStatus = "Укажите лимитную цену стоп-входа в F4.";
+                    Changed();
+                    return;
+                }
+            }
+
+            conditional = new ConditionalOrderRequest(instrument, side, input.Quantity, ConditionalPurpose.Entry, at, stopLimit);
+        }
         var market = new MarketOrderRequest(instrument, side, input.Quantity, ReduceOnly,
             trigger.HasValue && ShowPositionSide ? side == OrderSide.Buy ? PositionSide.Long : PositionSide.Short : SelectedPositionSide,
             Trigger: trigger);
@@ -898,6 +1021,9 @@ public sealed partial class OrderBookViewModel
                     throw new TradingServiceException(new TradingError("AccountChanged",
                         "Account settings changed before submission. No order was sent."));
                 }
+
+                if (conditional is not null)
+                    return session.CreateConditionalOrderAsync(conditional, token);
 
                 return limit is not null
                     ? session.CreateLimitOrderAsync(limit, token)

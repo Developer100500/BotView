@@ -62,8 +62,8 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
 
         VolumeCurrencyOptions =
         [
-            new(OrderBookVolumeCurrency.Base, IsFutures ? "Contracts" : $"Base ({symbol.Split('/')[0]})"),
-            new(OrderBookVolumeCurrency.Quote, $"Quote ({symbol.Split('/').Last().Split(':')[0]})")
+            new(OrderBookVolumeCurrency.Base, IsFutures ? "Contracts" : IsQuik ? "Лоты" : $"Base ({symbol.Split('/')[0]})"),
+            new(OrderBookVolumeCurrency.Quote, IsQuik ? "RUB" : $"Quote ({symbol.Split('/').Last().Split(':')[0]})")
         ];
 
         _service = service;
@@ -368,6 +368,7 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
         BuyCommand.RaiseCanExecuteChanged();
         SellCommand.RaiseCanExecuteChanged();
         ReconnectCommand?.RaiseCanExecuteChanged();
+        AuthorizeQuikCommand?.RaiseCanExecuteChanged();
         ApplyLeverageCommand?.RaiseCanExecuteChanged();
     }
 

@@ -70,6 +70,7 @@ public sealed record InstrumentCommandSettings
     public decimal?[] Budgets { get; init; } = new decimal?[5];
     public int SelectedVolume { get; init; }
     public bool Monetary { get; init; }
+    public bool AllowLocalQuikProtection { get; init; }
     public ProtectionSettings StopLoss { get; init; } = new();
     public ProtectionSettings TakeProfit { get; init; } = new();
     public TrailingSettings Trailing { get; init; } = new();

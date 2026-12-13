@@ -20,13 +20,13 @@ public static class TradingServiceFactory
         return new CryptoTradingService(profile, CreateExchange(profile, credentials));
     }
 
-    /// <summary>Creates the read-only QUIK service for a MOEX shares or futures profile.</summary>
+    /// <summary>Creates a QUIK account service with execution disabled until authorized.</summary>
     public static QuikTradingService CreateMoexService(TradingAccountProfile profile)
     {
-        if (profile.Market is not (TradingMarket.MoexShares or TradingMarket.MoexFutures))
+        if (!MoexMarkets.IsMoex(profile.Market))
             throw new ArgumentException("A MOEX shares or futures profile is required.", nameof(profile));
 
-        return new QuikTradingService(profile);
+        return new QuikTradingService(profile, allowAuthorization: true);
     }
 
     /// <summary>Creates a configured spot or linear USDT CCXT.Pro client without connecting.</summary>

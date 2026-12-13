@@ -87,8 +87,10 @@ public partial class OrderBookWindow : Window, ICommandInvocationHandler
                 return;
 
             _warned = true;
-            MessageBox.Show(this, "Пробел снимает заявки, включая защиту. Esc также закрывает позиции фьючерсов. " +
-                "На споте баланс не продаётся. Проверьте счёт и сеть.", "Быстрая торговля");
+            var warning = _viewModel.IsQuik
+                ? "Пробел снимает заявки и защиту. Esc закрывает всю позицию этого инструмента на выбранном счёте, включая ранее купленные бумаги."
+                : "Пробел снимает заявки, включая защиту. Esc также закрывает позиции фьючерсов. На споте баланс не продаётся. Проверьте счёт и сеть.";
+            MessageBox.Show(this, warning, "Быстрая торговля");
         };
 
         Deactivated += (_, _) =>
@@ -288,7 +290,7 @@ public partial class OrderBookWindow : Window, ICommandInvocationHandler
             case BookCommand.MarketBuy:
             case BookCommand.MarketSell:
             case BookCommand.TriggerEntry when invocation.Button == System.Windows.Input.MouseButton.Right:
-                if (!_viewModel.MouseTrading || _viewModel.IsQuik)
+                if (!_viewModel.MouseTrading)
                 {
                     status = InvocationStatus.Unsupported;
                     message = "Режим просмотра";

@@ -6,20 +6,37 @@ public sealed partial class MainWindowViewModel
 {
     private IReadOnlyList<TradingInstrument> _catalogInstruments = [];
     private IReadOnlyList<InstrumentCatalogRow> _catalogRows = [];
-    private string _selectedCatalogCategory = "All";
+    private const string DefaultCatalogCategory = "Shares";
+    private string _selectedCatalogCategory = DefaultCatalogCategory;
     private string _catalogErrorText = "";
     private bool _isCatalogLoading;
 
-    public bool IsInstrumentCatalogMode =>
+    private TradingInstrument? _quikListing;
+    private string? _quikTerminal;
+    private string _quikChartStatus = "";
+
+    public string QuikChartStatus
+    {
+        get => _quikChartStatus;
+        private set
+        {
+            _quikChartStatus = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool HasQuikChart => SelectedExchange == "quik" && _quikListing is not null;
+
+    public bool IsInstrumentCatalogMode => SelectedExchange == "quik" ? !HasQuikChart :
         _exchangeDefinitions.FirstOrDefault(d => d.Id == SelectedExchange)?.SupportedTimeframes.Count == 0;
 
     public bool IsChartMode => !IsInstrumentCatalogMode;
 
-    public string SearchPlaceholder => IsInstrumentCatalogMode ? "Search by ticker or name" : "Search for a pair, e.g. BTC/USDT";
+    public string SearchPlaceholder => IsInstrumentCatalogMode ? "Search by ticker, ISIN or name" : "Search for a pair, e.g. BTC/USDT";
 
     public bool IsBlockingBusy => IsBusy && IsChartMode;
 
-    public IReadOnlyList<string> CatalogCategories { get; } = ["All", "Shares", "Bonds", "Futures"];
+    public IReadOnlyList<string> CatalogCategories { get; } = [DefaultCatalogCategory, "Bonds", "Futures"];
     public RelayCommand RefreshCatalogCommand { get; }
 
     public IReadOnlyList<InstrumentCatalogRow> CatalogRows => _catalogRows;
@@ -66,9 +83,12 @@ public sealed partial class MainWindowViewModel
 
     private void ResetCatalog()
     {
+        _quikListing = null;
+        _quikTerminal = null;
+        OnPropertyChanged(nameof(HasQuikChart));
         _catalogInstruments = [];
         _catalogRows = [];
-        _selectedCatalogCategory = "All";
+        _selectedCatalogCategory = DefaultCatalogCategory;
         CatalogErrorText = "";
         IsCatalogLoading = false;
         OnPropertyChanged(nameof(SelectedCatalogCategory));
@@ -80,9 +100,10 @@ public sealed partial class MainWindowViewModel
     {
         var query = SearchText.Trim();
         _catalogRows = _catalogInstruments.Select(i => new InstrumentCatalogRow(i))
-            .Where(row => (SelectedCatalogCategory == "All" || row.Type == SelectedCatalogCategory) &&
+            .Where(row => row.Type == SelectedCatalogCategory &&
                 (query.Length == 0 || row.Ticker.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                 row.Name.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                 row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                 row.Instrument.Isin?.Contains(query, StringComparison.OrdinalIgnoreCase) == true))
             .ToArray();
         OnPropertyChanged(nameof(CatalogRows));
         OnPropertyChanged(nameof(CatalogCountText));
@@ -92,7 +113,10 @@ public sealed partial class MainWindowViewModel
     {
         IsCatalogLoading = true;
         CatalogErrorText = "";
-        var instruments = await _exchangeService.GetInstrumentsAsync(exchange, source.Token);
+        var route = exchange;
+        if (exchange == "quik" && Timeframes.Count > 0)
+            route = QuikConnection().Connection;
+        var instruments = await _exchangeService.GetInstrumentsAsync(route, source.Token);
 
         source.Token.ThrowIfCancellationRequested();
 
@@ -101,5 +125,54 @@ public sealed partial class MainWindowViewModel
 
         _catalogInstruments = instruments;
         FilterCatalog();
+    }
+    /// <summary>Returns the active QUIK terminal configuration shared by the catalog, chart and depth.</summary>
+    internal static (BotView.Configuration.QuikConnectionOptions Options, string Connection) QuikConnection()
+    {
+        var options = BotView.Configuration.QuikConnectionOptions.Load();
+        var accounts = App.TradingAccounts.Load();
+        var profile = accounts.Profiles.SingleOrDefault(p => p.Id == accounts.ActiveProfiles.GetValueOrDefault("quik"));
+
+        if (profile?.Quik is { } route)
+            options = options with { Host = route.Host, Port = route.Port };
+
+        return (options, $"quik:{options.Host}:{options.Port}");
+    }
+
+    /// <summary>Opens the chart for listing on the full terminal connection, canceling the preceding selection.</summary>
+    internal void SelectQuikListing(TradingInstrument listing, string connection)
+    {
+        _quikListing = listing;
+        _quikTerminal = connection;
+        QuikChartStatus = "";
+        _market = MoexMarkets.Boards[listing.Key.Board];
+        _selectedSymbol = listing.Symbol;
+        NotifyQuikChart();
+        OnPropertyChanged(nameof(SelectedSymbol));
+        SymbolChanged?.Invoke(_selectedSymbol);
+        _ = StartSelectionLoadAsync();
+    }
+
+    /// <summary>Retries candle loading for the current QUIK instrument on the selected timeframe.</summary>
+    internal Task ReloadQuikChartAsync() => HasQuikChart && !IsBusy ? StartSelectionLoadAsync() : Task.CompletedTask;
+
+    /// <summary>Closes the current QUIK chart and restores the instrument catalog.</summary>
+    internal void ShowQuikCatalog()
+    {
+        _quikListing = null;
+        _quikTerminal = null;
+        QuikChartStatus = "";
+        NotifyQuikChart();
+        _ = StartSelectionLoadAsync();
+    }
+
+    /// <summary>Updates views that depend on the catalog or chart selection mode.</summary>
+    private void NotifyQuikChart()
+    {
+        OnPropertyChanged(nameof(HasQuikChart));
+        OnPropertyChanged(nameof(IsInstrumentCatalogMode));
+        OnPropertyChanged(nameof(IsChartMode));
+        OnPropertyChanged(nameof(IsBlockingBusy));
+        OnPropertyChanged(nameof(ChartRoute));
     }
 }

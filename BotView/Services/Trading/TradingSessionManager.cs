@@ -19,6 +19,15 @@ public sealed class TradingSessionManager : IAsyncDisposable
 
     public int Revision => Volatile.Read(ref _revision);
 
+    public bool HasLocalQuikProtection
+    {
+        get
+        {
+            lock (_sync)
+                return _sessions.Values.Any(session => session.HasLocalQuikProtection);
+        }
+    }
+
     /// <summary>Builds the application manager without reading credentials or connecting until requested.</summary>
     public TradingSessionManager(ITradingAccountStore profiles, ICredentialStore credentials)
         : this(profiles, credentials, CreateService) { }
@@ -28,7 +37,7 @@ public sealed class TradingSessionManager : IAsyncDisposable
         profile.Market switch
         {
             TradingMarket.CryptoSpot or TradingMarket.UsdtFutures => TradingServiceFactory.CreateCryptoService(profile, credentials),
-            TradingMarket.MoexShares or TradingMarket.MoexFutures => TradingServiceFactory.CreateMoexService(profile),
+            TradingMarket.MoexShares or TradingMarket.MoexFutures or TradingMarket.MoexBonds => TradingServiceFactory.CreateMoexService(profile),
             _ => throw new NotSupportedException("Unsupported trading market.")
         };
 

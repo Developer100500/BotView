@@ -103,6 +103,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
         });
         Fields(trailing, _draft.Trailing, ("Enabled", "Сопровождать Stop Loss"), ("Distance", "Расстояние"),
             ("Unit", "Единицы расстояния"));
+        Fields(trailing, _draft, ("AllowLocalQuikProtection", "Разрешить локальную защиту QUIK"));
         Fields(trailing, _draft.ProfitTrailing, ("Enabled", "Сопровождать Take Profit"),
             ("Distance", "Откат после активации"), ("Unit", "Единицы расстояния"));
         var stop = Page(tabs, "Стоп-заявки");

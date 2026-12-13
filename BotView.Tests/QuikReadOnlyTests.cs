@@ -9,13 +9,14 @@ namespace BotView.Tests;
 
 public sealed class QuikReadOnlyTests
 {
-    /// <summary>Checks unsupported history and stream without connecting a terminal.</summary>
+    /// <summary>Rejects unsupported intervals without contacting the terminal.</summary>
     [Fact]
-    public async Task CandleRequestsReportUnsupported()
+    public async Task CandleRequestsRejectUnsupportedIntervals()
     {
         await using var catalog = new QuikInstrumentProvider();
-        await Assert.ThrowsAsync<NotSupportedException>(() => catalog.GetCandlesAsync(Share, "1m", null, 2, Ct));
-        Assert.Throws<NotSupportedException>(() => catalog.WatchCandlesAsync(Future, "1m", Ct));
+        await Assert.ThrowsAsync<NotSupportedException>(() => catalog.GetCandlesAsync(Share, "7m", null, 2, Ct));
+        await using var updates = catalog.WatchCandlesAsync(Future, "7m", Ct).GetAsyncEnumerator(Ct);
+        await Assert.ThrowsAsync<NotSupportedException>(async () => await updates.MoveNextAsync());
     }
 
     private static readonly InstrumentKey Future = new("MOEX", "futures", "SPBFUT", "SAME");

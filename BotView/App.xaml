@@ -1,9 +1,10 @@
-﻿<Application x:Class="BotView.App"
+<Application x:Class="BotView.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:BotView"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
-
+        <ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="DarkDropDownStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
     </Application.Resources>
 </Application>

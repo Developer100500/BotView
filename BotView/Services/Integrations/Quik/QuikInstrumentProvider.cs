@@ -5,27 +5,43 @@ using BotView.Models;
 namespace BotView.Services.Integrations.Quik;
 
 /// <summary>Read-only instrument catalog from one running QUIK terminal.</summary>
-public sealed class QuikInstrumentProvider : IInstrumentProvider
+public sealed class QuikInstrumentProvider : IMarketDataProvider
 {
-    /// <summary>Rejects history for instrument, timeframe, boundary, limit and cancellation token ct.</summary>
+    private readonly Lazy<QuikMarketDataProvider>? _candles;
+
+    /// <summary>Loads candles for instrument and timeframe before a boundary using the current terminal.</summary>
     public Task<Candle[]> GetCandlesAsync(InstrumentKey instrument, string timeframe,
         DateTimeOffset? beforeExclusive, int limit, CancellationToken ct = default) =>
-        throw new NotSupportedException("Свечи QUIK пока недоступны");
+        _candles?.Value.GetCandlesAsync(instrument, timeframe, beforeExclusive, limit, ct)
+            ?? throw new NotSupportedException("Свечи QUIK пока недоступны");
 
-    /// <summary>Rejects streaming for instrument, timeframe and cancellation token ct without retrying.</summary>
+    /// <summary>Watches complete candle snapshots for instrument and timeframe on this terminal.</summary>
     public IAsyncEnumerable<CandleUpdate> WatchCandlesAsync(InstrumentKey instrument, string timeframe,
-        CancellationToken ct = default) => throw new NotSupportedException("Свечи QUIK пока недоступны");
+        CancellationToken ct = default) =>
+        _candles?.Value.WatchCandlesAsync(instrument, timeframe, ct)
+            ?? throw new NotSupportedException("Свечи QUIK пока недоступны");
 
-    private static readonly (string Class, string Market)[] Markets =
-        [("TQBR", "shares"), ("TQOB", "bonds"), ("SPBFUT", "futures")];
     private readonly Func<IQuikCatalogClient> _clientFactory;
     private readonly SemaphoreSlim _loadGate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private IQuikCatalogClient? _client;
     private int _disposed;
 
-    public QuikInstrumentProvider() : this(() => new QuikSharpCatalogClient(QuikConnectionOptions.Load())) { }
+    /// <summary>Defers loading the default terminal configuration until QUIK is selected.</summary>
+    public QuikInstrumentProvider() : this(() => QuikConnectionOptions.Load()) { }
 
+    /// <summary>Uses the same terminal options for the catalog and chart.</summary>
+    internal QuikInstrumentProvider(QuikConnectionOptions options) : this(() => options) { }
+
+    /// <summary>Lets each data path acquire the requested terminal lazily through the shared pool.</summary>
+    private QuikInstrumentProvider(Func<QuikConnectionOptions> options) : this(() => new QuikSharpCatalogClient(options()))
+    {
+        _candles = new Lazy<QuikMarketDataProvider>(() => new QuikMarketDataProvider(options()));
+        Definition = new ExchangeDefinition("quik", "QUIK / MOEX", "", true,
+            MarketCatalog.Timeframes.Select(t => t.Id).ToArray(), "quiksharp", "MOEX");
+    }
+
+    /// <summary>Builds a catalog-only provider with a substitute terminal client.</summary>
     internal QuikInstrumentProvider(Func<IQuikCatalogClient> clientFactory) => _clientFactory = clientFactory;
 
     public ExchangeDefinition Definition { get; } = new(
@@ -51,7 +67,7 @@ public sealed class QuikInstrumentProvider : IInstrumentProvider
                 .Select(c => c.Trim()).ToHashSet(StringComparer.Ordinal);
             var instruments = new List<TradingInstrument>();
 
-            foreach (var (classCode, market) in Markets)
+            foreach (var classCode in MoexMarkets.Boards.Keys)
             {
                 if (!classes.Contains(classCode))
                     continue;
@@ -75,15 +91,19 @@ public sealed class QuikInstrumentProvider : IInstrumentProvider
                         if (info.LotSize < 0 || !double.IsFinite(info.PriceStep) || info.PriceStep < 0)
                             throw new InvalidOperationException($"Invalid instrument description {classCode}:{code}.");
 
-                        return new TradingInstrument(new InstrumentKey("MOEX", market, classCode, code), $"{classCode}:{code}", name,
+                        var key = MoexMarkets.Key(classCode, code);
+
+                        return new TradingInstrument(key, $"{classCode}:{code}", name,
                             LotSize: info.LotSize, PriceStep: info.PriceStep > 0 ? (decimal)info.PriceStep : null,
-                            QuantityUnit: market == "futures" ? QuantityUnit.Contracts : QuantityUnit.Lots,
-                            PriceQuotation: market switch
+                            QuantityUnit: key.Market == "futures" ? QuantityUnit.Contracts : QuantityUnit.Lots,
+                            PriceQuotation: key.Market switch
                             {
                                 "bonds" => PriceQuotation.PercentOfFaceValue,
                                 "futures" => PriceQuotation.Points,
                                 _ => PriceQuotation.CurrencyPerUnit
-                            });
+                            }, Expiry: key.Market == "futures" ? info.Maturity : null,
+                            Maturity: key.Market == "bonds" ? info.Maturity : null, Isin: info.Isin,
+                            DailyTurnover: info.DailyTurnover);
                     })).ConfigureAwait(false);
 
                     instruments.AddRange(items);

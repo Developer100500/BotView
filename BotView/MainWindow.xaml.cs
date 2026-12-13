@@ -49,15 +49,19 @@ namespace BotView
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Трейлинг"); }
         }
 
-        /// <summary>Offers only supported MOEX boards; bonds remain catalog-only.</summary>
+        /// <summary>Opens the chart and order-book menu on the catalog grid for the row under mouse event e.</summary>
         private void CatalogContextMenu(object sender, MouseButtonEventArgs e)
         {
             if (FindAncestor<DataGridRow>(e.OriginalSource as DependencyObject)?.DataContext is not InstrumentCatalogRow row ||
-                row.ClassCode is not ("TQBR" or "SPBFUT"))
+                !MoexMarkets.Boards.ContainsKey(row.ClassCode))
                 return;
 
             var menu = new ContextMenu();
-            var book = new MenuItem { Header = "Стакан · только чтение" };
+            var chart = new MenuItem { Header = "График" };
+            chart.Click += (_, _) => OpenQuikChart(row.Instrument);
+            menu.Items.Add(chart);
+
+            var book = new MenuItem { Header = "Стакан" };
             book.Click += (_, _) => OpenQuikBook(row.Instrument);
             menu.Items.Add(book);
             ((FrameworkElement)sender).ContextMenu = menu;
@@ -66,18 +70,11 @@ namespace BotView
         }
 
         /// <summary>Opens a full MOEX listing against an explicit configured terminal endpoint.</summary>
-        private void OpenQuikBook(TradingInstrument instrument)
+        private void OpenQuikBook(TradingInstrument instrument, bool link = false)
         {
             try
             {
-                var options = Configuration.QuikConnectionOptions.Load();
-                var accounts = App.TradingAccounts.Load();
-                var profile = accounts.Profiles.SingleOrDefault(p => p.Id == accounts.ActiveProfiles.GetValueOrDefault("quik"));
-
-                if (profile?.Quik is { } route)
-                    options = options with { Host = route.Host, Port = route.Port };
-
-                var connection = $"quik:{options.Host}:{options.Port}";
+                var (options, connection) = MainWindowViewModel.QuikConnection();
                 var key = (connection, instrument.Key);
 
                 if (_quikBooks.TryGetValue(key, out var existing))
@@ -85,25 +82,38 @@ namespace BotView
                     if (existing.WindowState == WindowState.Minimized)
                         existing.WindowState = WindowState.Normal;
 
+                    if (link)
+                        LinkBook(existing);
                     existing.Activate();
 
                     return;
                 }
 
-                var market = instrument.Key.Market == "futures" ? TradingMarket.MoexFutures : TradingMarket.MoexShares;
+                var market = MoexMarkets.Boards[instrument.Key.Board];
                 var window = new Windows.OrderBookWindow("quik", instrument.Symbol,
                     new Services.Integrations.Quik.QuikOrderBookService(options), App.TradingSessions,
-                    profile?.Environment ?? TradingEnvironment.Production, market,
+                    TradingEnvironment.Production, market,
                     (selected, listing) => (_ordersWindows ??= new(this, App.TradingSessions)).Show(selected, listing),
                     instrument, connection)
                 { Owner = this };
                 _quikBooks.Add(key, window);
+                window.Ladder.MouseMove += (_, _) => UpdateBookOverlay();
+                window.Ladder.MouseLeave += (_, _) => UpdateBookOverlay();
+                if (window.DataContext is OrderBookViewModel bookVm)
+                    bookVm.PropertyChanged += (_, _) => { if (ReferenceEquals(_linkedBook, window)) UpdateBookOverlay(); };
                 window.Closed += (_, _) =>
                 {
                     _quikBooks.Remove(key);
+                    if (ReferenceEquals(_linkedBook, window))
+                    {
+                        _linkedBook = null;
+                        UpdateBookOverlay();
+                    }
                     _orderBookCleanup.Add(window.CleanupTask);
                 };
                 window.Show();
+                if (link)
+                    LinkBook(window);
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "QUIK"); }
         }
@@ -277,7 +287,7 @@ namespace BotView
                 {
                     ++_selectionVersion;
                     MarketChoice.SelectedIndex = 0;
-                    QuikStatus.Text = "Свечи QUIK пока недоступны";
+                    QuikStatus.Text = "Выберите инструмент QUIK";
                 }
             };
             _viewModel.SymbolChanged += OnSymbolChanged;
@@ -502,7 +512,9 @@ namespace BotView
             var key = _viewModel.ChartKey;
 
             if (_linkedBook?.DataContext is OrderBookViewModel vm && vm.Exchange == key.Exchange &&
-                vm.Symbol == key.Symbol && vm.Environment == key.Environment && vm.Market == key.Market)
+                vm.Market == key.Market && (vm.IsQuik
+                    ? vm.ConnectionId == key.Connection && vm.TradingInstrument == key.Listing
+                    : vm.Symbol == key.Symbol && vm.Environment == key.Environment))
             {
                 var ladder = _linkedBook.Ladder;
                 var hover = ladder.IsMouseOver ? ladder.PriceAt(Mouse.GetPosition(ladder)) : null;
@@ -548,17 +560,38 @@ namespace BotView
             }
         }
 
-        /// <summary>Links a supported catalog row under pointer event e in grid sender.</summary>
+        /// <summary>Restores the QUIK catalog when the chart's instrument button is clicked.</summary>
+        private void ShowQuikCatalog(object sender, RoutedEventArgs e) => _viewModel.ShowQuikCatalog();
+
+        /// <summary>Retries the current chart when the retry button raises click event e.</summary>
+        private async void ReloadQuikChart(object sender, RoutedEventArgs e) => await _viewModel.ReloadQuikChartAsync();
+
+        /// <summary>Opens the chart for the instrument row clicked in the grid, with a linked book on Ctrl+click.</summary>
         private void CatalogPressed(object sender, MouseButtonEventArgs e)
         {
-            if (Keyboard.Modifiers != ModifierKeys.Control ||
+            var modifiers = Keyboard.Modifiers;
+
+            if (modifiers is not (ModifierKeys.None or ModifierKeys.Control) ||
                 FindAncestor<DataGridRow>(e.OriginalSource as DependencyObject)?.DataContext is not InstrumentCatalogRow row ||
-                row.ClassCode is not ("TQBR" or "SPBFUT"))
+                !MoexMarkets.Boards.ContainsKey(row.ClassCode))
                 return;
 
             e.Handled = true;
-            QuikStatus.Text = $"{row.ClassCode} · {row.Instrument.Symbol} · Свечи QUIK пока недоступны";
-            OpenQuikBook(row.Instrument);
+            OpenQuikChart(row.Instrument, linkBook: modifiers == ModifierKeys.Control);
+        }
+
+        /// <summary>Opens the instrument chart on the configured QUIK terminal and links its book when requested.</summary>
+        private void OpenQuikChart(TradingInstrument instrument, bool linkBook = false)
+        {
+            try
+            {
+                var (_, terminal) = MainWindowViewModel.QuikConnection();
+                _viewModel.SelectQuikListing(instrument, terminal);
+
+                if (linkBook)
+                    OpenQuikBook(instrument, link: true);
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "QUIK"); }
         }
 
         /// <summary>Handles pointer event e on the mover button sender before its command fires.</summary>
@@ -828,6 +861,17 @@ namespace BotView
             {
                 Dispatcher.Invoke(Show);
             }
+        }
+
+        /// <summary>Warns about active local QUIK protection before the user closes the application.</summary>
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            if (App.TradingSessions.HasLocalQuikProtection &&
+                MessageBox.Show(this, "После выхода локальная защита QUIK остановится. Закрыть BotView?",
+                    "Локальная защита", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+                e.Cancel = true;
+
+            base.OnClosing(e);
         }
 
         /// <summary>Closes all market and account views, then releases application display resources.</summary>

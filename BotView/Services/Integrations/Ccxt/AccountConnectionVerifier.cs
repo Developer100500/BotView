@@ -32,7 +32,7 @@ public sealed class AccountConnectionVerifier : IAccountConnectionVerifier
                 await using var reader = new BotView.Services.Integrations.Quik.QuikTradingService(profile);
                 await reader.FetchBalanceAsync(timeout.Token).ConfigureAwait(false);
 
-                return new(true, new(null, null), "QUIK: чтение счёта доступно. Торговое исполнение не реализовано; права брокера не проверены.");
+                return new(true, new(null, null), "QUIK: чтение счёта доступно. Права брокера на торговлю требуют проверки в терминале.");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception) { return Failure("QUIK: не удалось прочитать выбранный счёт. Проверьте подключение и реквизиты торгового счёта."); }

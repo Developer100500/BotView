@@ -44,7 +44,7 @@ public sealed class TradingAccountItem : INotifyPropertyChanged
         get
         {
             if (Profile.Exchange == "quik")
-                return "Терминал QUIK · чтение";
+                return "Сервер выбран в терминале QUIK";
 
             return Profile.Environment == TradingEnvironment.Testnet ? "Testnet" : "Mainnet";
         }
@@ -264,7 +264,7 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
 
     private TradingMarket _market;
 
-    public TradingMarket[] Markets => IsQuik ? [TradingMarket.MoexShares, TradingMarket.MoexFutures] : [TradingMarket.CryptoSpot, TradingMarket.UsdtFutures];
+    public TradingMarket[] Markets => IsQuik ? [TradingMarket.MoexShares, TradingMarket.MoexFutures, TradingMarket.MoexBonds] : [TradingMarket.CryptoSpot, TradingMarket.UsdtFutures];
 
     /// <summary>The market to apply when the new or existing profile is saved.</summary>
     public TradingMarket Market
@@ -346,9 +346,8 @@ public sealed class TradingAccountsViewModel : INotifyPropertyChanged, IDisposab
                 return !string.IsNullOrWhiteSpace(QuikHost)
                     && QuikPort is >= 1 and <= 65534
                     && SelectedQuikAccountDetails is not null
-                    && SelectedQuikAccountDetails.Classes.Contains(
-                        Market == TradingMarket.MoexFutures ? "SPBFUT" : "TQBR",
-                        StringComparison.Ordinal);
+                    && MoexMarkets.Boards.Any(board => board.Value == Market &&
+                        MoexMarkets.HasBoard(SelectedQuikAccountDetails.Classes, board.Key));
             }
 
             return IsNewProfile ? _hasCompleteCredentials : !_hasCredentialInput || _hasCompleteCredentials;

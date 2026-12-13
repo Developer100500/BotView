@@ -5,6 +5,7 @@ using BotView.Database;
 using BotView.Models;
 using BotView.Services;
 using BotView.ViewModels;
+using Moq;
 
 namespace BotView.Tests;
 
@@ -37,16 +38,20 @@ public sealed class InstrumentCatalogViewModelTests
         Assert.Empty(vm.Timeframes);
         Assert.Null(vm.CurrentSeries);
         Assert.Empty(errors);
-        Assert.Equal(3, vm.CatalogRows.Count);
-        Assert.Equal("All", vm.SelectedCatalogCategory);
+        Assert.Equal(["Shares", "Bonds", "Futures"], vm.CatalogCategories);
+        Assert.Equal("Shares", vm.SelectedCatalogCategory);
+        Assert.Equal("SBER", Assert.Single(vm.CatalogRows).Ticker);
         vm.SelectedCatalogCategory = "Bonds";
 
         Assert.Equal("SU26238RMFS4", Assert.Single(vm.CatalogRows).Ticker);
-        vm.SelectedCatalogCategory = "All";
+        vm.SelectedCatalogCategory = "Shares";
         vm.SearchText = "sBeR";
 
         Assert.Equal("SBER", Assert.Single(vm.CatalogRows).Ticker);
         vm.SearchText = "siz6";
+        Assert.Empty(vm.CatalogRows);
+
+        vm.SelectedCatalogCategory = "Futures";
 
         Assert.Equal("Futures", Assert.Single(vm.CatalogRows).Type);
         vm.SearchText = "does not exist";
@@ -108,7 +113,7 @@ public sealed class InstrumentCatalogViewModelTests
         provider.Load = _ => Task.FromResult<IReadOnlyList<TradingInstrument>>(Instruments);
         await vm.RefreshCatalogAsync();
 
-        Assert.Equal(3, vm.CatalogRows.Count);
+        Assert.Equal("SBER", Assert.Single(vm.CatalogRows).Ticker);
         Assert.Empty(vm.CatalogErrorText);
     }
 
@@ -175,12 +180,64 @@ public sealed class InstrumentCatalogViewModelTests
         var pending = vm.StartAsync();
         await crypto.HistoryStarted.Task.WaitAsync(TimeSpan.FromSeconds(3), Ct);
         vm.SelectedExchange = "quik";
-        await Until(() => vm.CatalogRows.Count == 3 && !vm.IsCatalogLoading);
+        await Until(() => vm.CatalogRows.Count == 1 && !vm.IsCatalogLoading);
         await pending;
 
         Assert.True(crypto.HistoryToken.IsCancellationRequested);
         Assert.Null(vm.CurrentSeries);
         Assert.Empty(vm.CatalogErrorText);
+    }
+
+    /// <summary>Verifies candle loading and recovery for the specified MOEX board and security.</summary>
+    [Theory]
+    [InlineData("TQBR", "SBER")]
+    [InlineData("TQOB", "SU26238RMFS4")]
+    [InlineData("TQCB", "RU000A10B7T1")]
+    [InlineData("SPBFUT", "SiZ6")]
+    public async Task QuikChartRetriesTheSameTerminalListingAfterAnInlineError(string board, string security)
+    {
+        const string connection = "quik:127.0.0.1:34230";
+        const string bridgeError = "Для свечей запустите BotViewQuik.lua из комплекта BotView.";
+        var listing = MoexMarkets.Key(board, security);
+        var instrument = new TradingInstrument(listing, $"{board}:{security}", security);
+        await using var exchange = new ExchangeService([new CatalogProvider()], maxRetryAttempts: 1);
+
+        var data = new Mock<IMarketDataService>();
+        var subscription = new Mock<IMarketDataSubscription>();
+        var series = new CandleSeries();
+        series.LoadInitial([new Candle { Timestamp = 60_000, Open = 1, High = 2, Low = 1, Close = 2, Volume = 1 }]);
+        subscription.SetupGet(s => s.Series).Returns(series);
+
+        using var vm = Create(exchange, data.Object);
+        var errors = new List<string>();
+        vm.ErrorOccurred += (_, message) => errors.Add(message);
+        await vm.StartAsync();
+
+        var key = new CandleCacheKey("quik", instrument.Symbol, vm.SelectedTimeframe, TradingEnvironment.Production,
+            MoexMarkets.Boards[board], listing, connection);
+        data.SetupSequence(s => s.SubscribeAsync(key, It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new NotSupportedException(bridgeError))
+            .ReturnsAsync(subscription.Object);
+
+        vm.SelectQuikListing(instrument, connection);
+        await Until(() => vm.QuikChartStatus == bridgeError && !vm.IsBusy);
+
+        Assert.True(vm.HasQuikChart);
+        Assert.False(vm.IsInstrumentCatalogMode);
+        Assert.Null(vm.CurrentSeries);
+        Assert.Empty(errors);
+
+        await vm.ReloadQuikChartAsync();
+
+        Assert.Equal(key, vm.ChartKey);
+        Assert.Same(series, vm.CurrentSeries);
+        Assert.Empty(vm.QuikChartStatus);
+
+        vm.ShowQuikCatalog();
+        await Until(() => !vm.IsCatalogLoading);
+        Assert.True(vm.IsInstrumentCatalogMode);
+        Assert.Null(vm.CurrentSeries);
+        subscription.Verify(s => s.Dispose(), Times.Once);
     }
 
     private static MainWindowViewModel Create(IExchangeService exchange, IMarketDataService data) =>

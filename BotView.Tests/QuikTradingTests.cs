@@ -13,10 +13,11 @@ public sealed class QuikTradingTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Supplies only detached account data; every native command is captured in memory.</summary>
-    private static QuikTradingService Service(bool futures, Mock<IQuikTransactionClient> transactions, out Mock<IQuikAccountReader> reader)
+    private static QuikTradingService Service(bool futures, Mock<IQuikTransactionClient> transactions, out Mock<IQuikAccountReader> reader,
+        TradingMarket? overrideMarket = null)
     {
         var profile = new TradingAccountProfile(Guid.NewGuid(), "Test", "quik", TradingEnvironment.Production,
-            futures ? TradingMarket.MoexFutures : TradingMarket.MoexShares, new QuikAccountOptions("localhost", 34130, "firm", "client", "account", 0));
+            overrideMarket ?? (futures ? TradingMarket.MoexFutures : TradingMarket.MoexShares), new QuikAccountOptions("localhost", 34130, "firm", "client", "account", 0));
         reader = new Mock<IQuikAccountReader>();
         reader.Setup(r => r.ConnectedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         reader.Setup(r => r.InstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
@@ -81,6 +82,121 @@ public sealed class QuikTradingTests
         transactions.Verify(t => t.SendAsync(It.Is<Transaction>(v => v.TYPE == TransactionType.M && v.PRICE == price), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    /// <summary>Routes both supported bond classes while preserving quote percentages in the transaction.</summary>
+    [Theory]
+    [InlineData("TQOB")]
+    [InlineData("TQCB")]
+    public async Task BondLimitUsesItsClassAndPercentQuote(string board)
+    {
+        var transactions = Transactions();
+        await using var service = Service(false, transactions, out _, TradingMarket.MoexBonds);
+        var key = MoexMarkets.Key(board, "BOND");
+
+        await service.CreateLimitOrderAsync(new LimitOrderRequest(key, OrderSide.Buy, 2, 97.50m), Ct);
+
+        transactions.Verify(t => t.SendAsync(It.Is<Transaction>(v => v.CLASSCODE == board &&
+            v.ACTION == TransactionAction.NEW_ORDER && v.PRICE == 97.50m && v.QUANTITY == 2),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>Rejects trigger fields on the ordinary market route before the native transaction boundary.</summary>
+    [Fact]
+    public async Task MarketRouteCannotDiscardTrigger()
+    {
+        var transactions = Transactions();
+        await using var service = Service(false, transactions, out _);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            service.CreateMarketOrderAsync(new MarketOrderRequest(Share, OrderSide.Buy, 1, Trigger: 102), Ct));
+        transactions.Verify(t => t.SendAsync(It.IsAny<Transaction>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>Maps a stop-limit entry to one native conditional order and preserves both prices.</summary>
+    [Fact]
+    public async Task StopLimitEntryProducesOnlyNativeStopTransaction()
+    {
+        var transactions = Transactions();
+        await using var service = Service(false, transactions, out _);
+        var request = new ConditionalOrderRequest(Share, OrderSide.Buy, 1, ConditionalPurpose.Entry, 102, 102.15m);
+
+        var order = await service.CreateConditionalOrderAsync(request, Ct);
+
+        Assert.Equal(OrderCategory.Conditional, order.Reference.Category);
+        Assert.Equal(102, order.Trigger);
+        Assert.Equal(102.15m, order.Price);
+        transactions.Verify(t => t.SendAsync(It.Is<Transaction>(v => v.ACTION == TransactionAction.NEW_STOP_ORDER &&
+            v.STOP_ORDER_KIND == StopOrderKind.SIMPLE_STOP_ORDER && v.STOPPRICE == 102 &&
+            v.PRICE == 102.15m && v.MARKET_STOP_LIMIT == YesOrNo.NO), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>Uses the combined stop type for simultaneous TP and SL on one confirmed position.</summary>
+    [Fact]
+    public async Task BracketUsesOneNativeOrderAndChecksAvailableLots()
+    {
+        var transactions = Transactions();
+        await using var service = Service(false, transactions, out var reader);
+        reader.Setup(r => r.PositionsAsync(It.IsAny<TradingAccountProfile>(), Share, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PositionSnapshot(Share, PositionSide.Long, 4, QuantityUnit.Lots, AvailableQuantity: 2)]);
+        var request = new ConditionalOrderRequest(Share, OrderSide.Sell, 3, ConditionalPurpose.Bracket, 110, StopLossTrigger: 90);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateConditionalOrderAsync(request, Ct));
+        var order = await service.CreateConditionalOrderAsync(request with { Quantity = 2 }, Ct);
+
+        Assert.Equal(90, order.SecondaryTrigger);
+        transactions.Verify(t => t.SendAsync(It.Is<Transaction>(v => v.ACTION == TransactionAction.NEW_STOP_ORDER &&
+            v.STOP_ORDER_KIND == StopOrderKind.TAKE_PROFIT_AND_STOP_LIMIT_ORDER &&
+            v.STOPPRICE == 110 && v.STOPPRICE2 == 90 && v.QUANTITY == 2), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>Revokes trading permission on broker disconnect and requires explicit reauthorization.</summary>
+    [Fact]
+    public async Task BrokerDisconnectRevokesPermission()
+    {
+        var transactions = Transactions();
+        await using var service = Service(false, transactions, out var reader);
+        reader.Setup(r => r.ConnectedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        Assert.False(await service.ConnectedAsync(Ct));
+        Assert.False(service.CanExecuteTrades);
+        reader.Setup(r => r.ConnectedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        Assert.True(await service.ConnectedAsync(Ct));
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            service.CreateMarketOrderAsync(new MarketOrderRequest(Share, OrderSide.Buy, 1), Ct));
+        await service.AuthorizeAsync(true, Ct);
+        Assert.True(service.CanExecuteTrades);
+        transactions.Verify(t => t.SendAsync(It.IsAny<Transaction>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>Checks the market-risk request uses QUIK's zero-price convention on both sides.</summary>
+    [Theory]
+    [InlineData(OrderSide.Buy, "B")]
+    [InlineData(OrderSide.Sell, "S")]
+    public void RiskCheckUsesNativeMarketPrice(OrderSide side, string wireSide)
+    {
+        var route = new QuikAccountOptions("localhost", 34130, "firm", "client", "account", 2);
+
+        Assert.Equal($"BV1~CAPACITY~client~account~0~{wireSide}~1",
+            QuikBridge.CapacityParameter(Share, route, 315.5m, side, market: true));
+        Assert.Equal($"BV1~CAPACITY~client~account~315.5~{wireSide}~0",
+            QuikBridge.CapacityParameter(Share, route, 315.5m, side, market: false));
+    }
+
+    /// <summary>An unavailable Lua extension must not look like the broker reported zero affordable lots.</summary>
+    [Theory]
+    [InlineData("0", "0", "0", -1)]
+    [InlineData("1", "0", "0", 0)]
+    [InlineData("1", "5", "5", 5)]
+    [InlineData("1", "0", "", -1)]
+    public void RiskCheckDistinguishesMissingIndicator(string type, string value, string image, int expected)
+    {
+        Assert.Equal(expected, QuikBridge.ParseCapacity(new ParamTable
+        {
+            ParamType = type,
+            ParamValue = value,
+            ParamImage = image
+        }));
+    }
+
     /// <summary>Cancellation verifies account-owned identity and keeps the last known state after acknowledgement.</summary>
     [Theory]
     [InlineData(OrderCategory.Regular)]
@@ -111,6 +227,8 @@ public sealed class QuikTradingTests
     [InlineData(4, 99, "TransactionRejected")]
     [InlineData(6, 99, "TransactionRejected")]
     [InlineData(12, 99, "OutcomeUnknown")]
+    [InlineData(15, 99, "OutcomeUnknown")]
+    [InlineData(20, 99, "OutcomeUnknown")]
     [InlineData(3, 0, "OutcomeUnknown")]
     public async Task FailedAcknowledgementsAreNotRetried(int status, long number, string code)
     {
@@ -179,6 +297,7 @@ public sealed class QuikTradingTests
             value.TRANS_ID = 7;
             callback!(new TransactionReply { TransID = 8, Status = 3, OrderNum = 100 });
             callback!(new TransactionReply { TransID = 7, Status = 1 });
+            callback!(new TransactionReply { TransID = 7, Status = 15, OrderNum = 98 });
             callback!(new TransactionReply { TransID = 7, Status = 3, OrderNum = 99 });
 
             return Task.FromResult(7L);

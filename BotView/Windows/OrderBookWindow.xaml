@@ -103,7 +103,12 @@
                         </ComboBox>
                         <Button x:Name="OrdersButton" Grid.Column="1" Content="Orders" IsEnabled="{Binding CanOpenOrders}"/>
                     </Grid>
+                    <StackPanel Visibility="{Binding IsQuik, Converter={StaticResource BoolToVis}}" Margin="0,0,0,4">
+                        <TextBlock Text="{Binding QuikConnectionText}" Style="{StaticResource OptionalText}"/>
+                        <Button Content="{Binding AuthorizeQuikText}" Command="{Binding AuthorizeQuikCommand}" HorizontalAlignment="Left"/>
+                    </StackPanel>
                     <TextBlock Text="{Binding BalanceText}" Style="{StaticResource OptionalText}" Foreground="#E5E7EB" Margin="0,0,0,3"/>
+                    <TextBlock Text="{Binding QuikValuationText}" Style="{StaticResource OptionalText}"/>
                     <TextBlock Text="{Binding PositionsText}" Style="{StaticResource OptionalText}" Margin="0,0,0,3"/>
                     <Expander Header="{Binding AccountConnectionText}" Foreground="#94A3B8" FontSize="11" Margin="0,0,0,4">
                         <StackPanel Margin="4,3,0,3">
@@ -115,7 +120,7 @@
                     <WrapPanel IsEnabled="{Binding IsTradeEditable}" Margin="0,0,0,4">
                         <ComboBox Width="85" ItemsSource="{Binding OrderTypes}" SelectedItem="{Binding SelectedOrderType}" ToolTip="Order type" Margin="0,0,6,0"/>
                         <ComboBox Width="85" IsEnabled="{Binding CanSelectQuantityCurrency}" ItemsSource="{Binding QuantityCurrencies}" SelectedItem="{Binding QuantityCurrency}" ToolTip="Quantity unit; independent of volume bars" Margin="0,0,10,0"/>
-                        <CheckBox Content="Post-only" IsEnabled="{Binding IsLimitOrder}" IsChecked="{Binding PostOnly}" VerticalAlignment="Center" ToolTip="Unchecked: ordinary GTC limit order"/>
+                        <CheckBox Visibility="{Binding ShowPostOnly, Converter={StaticResource BoolToVis}}" Content="Post-only" IsEnabled="{Binding IsLimitOrder}" IsChecked="{Binding PostOnly}" VerticalAlignment="Center" ToolTip="Unchecked: ordinary GTC limit order"/>
                     </WrapPanel>
                     <Grid IsEnabled="{Binding IsTradeEditable}">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -127,7 +132,7 @@
                     </Grid>
                     <StackPanel>
                         <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
-                            <DataTrigger Binding="{Binding IsFutures}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            <DataTrigger Binding="{Binding ShowCryptoFutures}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
                         </Style.Triggers></Style></StackPanel.Style>
                         <WrapPanel IsEnabled="{Binding IsTradeEditable}" Margin="0,0,0,4">
                             <CheckBox Content="Reduce-only" IsChecked="{Binding ReduceOnly}" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -144,7 +149,8 @@
                                     <ComboBox x:Name="LeverageInput" Width="70" IsEditable="True" ItemsSource="{Binding LeverageOptions}" Text="{Binding LeverageText, UpdateSourceTrigger=PropertyChanged}" ToolTip="Leverage (x)" Margin="0,0,6,0"/>
                                     <Button Content="Apply leverage" Command="{Binding ApplyLeverageCommand}"/>
                                 </WrapPanel>
-                                <TextBlock Text="{Binding PositionsText}" Style="{StaticResource OptionalText}" Margin="0,3,0,0"/>
+                                <TextBlock Text="{Binding QuikValuationText}" Style="{StaticResource OptionalText}"/>
+                    <TextBlock Text="{Binding PositionsText}" Style="{StaticResource OptionalText}" Margin="0,3,0,0"/>
                             </StackPanel>
                         </Expander>
                         <TextBlock Text="{Binding MarginPreview}" Style="{StaticResource OptionalText}"/>

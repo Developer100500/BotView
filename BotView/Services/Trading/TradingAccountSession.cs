@@ -26,6 +26,26 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
     public TradingAccountContext Account => _service.Account;
 
     public bool CanExecuteTrades => _service.CanExecuteTrades;
+    public bool CanAuthorizeTrading => _service is Integrations.Quik.QuikTradingService { CanAuthorizeTrading: true };
+
+    /// <summary>Changes explicit QUIK execution permission for the active account under cancellation token ct.</summary>
+    public async Task AuthorizeTradingAsync(bool enabled, CancellationToken ct, InstrumentKey? listing = null)
+    {
+        if (_service is not Integrations.Quik.QuikTradingService quik)
+            throw new NotSupportedException("Разрешение предназначено для QUIK.");
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
+        await quik.AuthorizeAsync(enabled, linked.Token, listing).ConfigureAwait(false);
+    }
+
+    /// <summary>Returns execution capabilities for the selected listing key.</summary>
+    public TradingCapabilities Capabilities(InstrumentKey key)
+    {
+        var capabilities = _service.GetCapabilities(key);
+
+        return capabilities == TradingCapabilities.None && !MoexMarkets.IsMoex(Account.Market)
+            ? TradingCapabilityDefaults.Crypto(Account.Market) : capabilities;
+    }
 
     /// <summary>Owns the adapter; an injectable polling interval keeps session tests deterministic and fast.</summary>
     public TradingAccountSession(ITradingService service, TimeSpan? pollInterval = null)
@@ -44,8 +64,12 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
                 var balance = _balance is null ? null : _balance with { Positions = _positions.Values.SelectMany(p => p).ToArray() };
                 var message = _resources.Values.Select(r => r.Error).FirstOrDefault(e => e is not null) ?? _message;
 
+                var connected = _service is Integrations.Quik.QuikTradingService quik ? _connected && quik.BrokerConnected : _connected;
+                if (_service is Integrations.Quik.QuikTradingService terminal && _connected && !connected)
+                    message = terminal.ConnectionStatus;
+
                 return new(message, _orders.Values.ToArray(), _executions.Values.OrderByDescending(e => e.ExecutedAt).Take(100).ToArray(),
-                    balance, _connected && !_stop.IsCancellationRequested);
+                    balance, connected && !_stop.IsCancellationRequested);
             }
         }
     }
@@ -67,7 +91,7 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
             // Authentication is independent of order/execution endpoint availability.
             var balance = await _service.FetchBalanceAsync(linked.Token).ConfigureAwait(false);
 
-            if (Account.Market == TradingMarket.UsdtFutures && !_positionModeLoaded)
+            if ((Account.Market == TradingMarket.UsdtFutures || MoexMarkets.IsMoex(Account.Market)) && !_positionModeLoaded)
             {
                 bool? hedged = null;
 
@@ -100,7 +124,7 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
 
                 if (first)
                     StartResource(TradingStream.Balance, key);
-                if (Account.Market is TradingMarket.UsdtFutures or TradingMarket.MoexFutures or TradingMarket.MoexShares)
+                if (Account.Market == TradingMarket.UsdtFutures || MoexMarkets.IsMoex(Account.Market))
                     _workers.Add(Task.Run(() => PollPositionsAsync(key)));
             }
         }
@@ -232,7 +256,8 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
             {
                 var ids = orders.Select(o => o.Reference).ToHashSet();
 
-                foreach (var id in _orders.Where(p => p.Key.Instrument == key && !Terminal(p.Value.State) && !ids.Contains(p.Key))
+                foreach (var id in _orders.Where(p => p.Key.Instrument == key && !Terminal(p.Value.State) && !ids.Contains(p.Key) &&
+                        (!MoexMarkets.IsMoex(Account.Market) || p.Value.State != OrderState.Pending))
                     .Select(p => p.Key).ToArray()) _orders.Remove(id);
             }
 
@@ -270,6 +295,16 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
                 lock (_sync)
                 {
                     _positions[key] = positions;
+                }
+
+                if (MoexMarkets.IsMoex(Account.Market))
+                {
+                    var updated = await _service.FetchInstrumentAsync(key, _stop.Token).ConfigureAwait(false);
+                    lock (_sync)
+                    {
+                        if (_orderInputs[key].Instrument != updated)
+                            _orderInputs[key] = new OrderInputCalculator(_service, updated);
+                    }
                 }
 
                 if (_rules.ContainsKey(key))
@@ -316,11 +351,16 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
 
     /// <summary>Sends one explicit market request and schedules a read-only refresh.</summary>
     public Task<OrderSnapshot> CreateMarketOrderAsync(MarketOrderRequest request, CancellationToken ct = default) =>
-        SubmitOrderAsync(request.Instrument, token => _service.CreateMarketOrderAsync(request with { Hedged = Hedged }, token), ct);
+        SubmitOrderAsync(request.Instrument, token => _service.CreateMarketOrderAsync(request with { Hedged = Hedged }, token), ct,
+            trackEntry: !request.CloseNetPosition);
+
+    /// <summary>Values quantity at price using the metadata tracked for key.</summary>
+    public Money? ValueOf(InstrumentKey key, decimal quantity, decimal price) =>
+        GetOrderInputCalculator(key).MonetaryValue(quantity, price);
 
     /// <summary>Allows dispatch only for a tracked instrument on a writable, active session.</summary>
     private async Task<OrderSnapshot> SubmitOrderAsync(InstrumentKey instrument,
-        Func<CancellationToken, Task<OrderSnapshot>> submit, CancellationToken ct)
+        Func<CancellationToken, Task<OrderSnapshot>> submit, CancellationToken ct, bool trackEntry = true)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         linked.Token.ThrowIfCancellationRequested();
@@ -340,7 +380,10 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
         }
 
         linked.Token.ThrowIfCancellationRequested();
+        await using var mutation = await EnterQuikMutationAsync(instrument, linked.Token).ConfigureAwait(false);
         var order = await submit(linked.Token).ConfigureAwait(false);
+        if (trackEntry)
+            TrackQuikEntry(order);
 
         lock (_sync) _orders[order.Reference] = order;
 
@@ -352,15 +395,21 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
     /// <summary>Requests cancellation once, then refreshes exchange data without assuming final cancellation.</summary>
     public async Task<OrderSnapshot> CancelOrderAsync(OrderReference reference, CancellationToken ct = default)
     {
-        _stop.Token.ThrowIfCancellationRequested();
-        var order = await _service.CancelOrderAsync(reference, ct).ConfigureAwait(false);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
+        linked.Token.ThrowIfCancellationRequested();
+        await using var mutation = await EnterQuikMutationAsync(reference.Instrument, linked.Token).ConfigureAwait(false);
+        var order = await _service.CancelOrderAsync(reference, linked.Token).ConfigureAwait(false);
 
         lock (_sync) _orders[order.Reference] = order;
 
-        await RefreshAfterActionAsync(reference.Instrument, ct).ConfigureAwait(false);
+        await RefreshAfterActionAsync(reference.Instrument, linked.Token).ConfigureAwait(false);
 
         return order;
     }
+
+    /// <summary>Sends request through the conditional channel and refreshes the account view.</summary>
+    internal Task<OrderSnapshot> CreateConditionalOrderAsync(ConditionalOrderRequest request, CancellationToken ct = default) =>
+        SubmitOrderAsync(request.Instrument, token => _service.CreateConditionalOrderAsync(request, token), ct);
 
     /// <summary>Changes futures leverage once and refreshes the account data after acknowledgement.</summary>
     public async Task SetLeverageAsync(InstrumentKey key, int leverage, CancellationToken ct = default)
@@ -385,7 +434,7 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
                     await SnapshotAsync(stream, key, resource).ConfigureAwait(false);
             }
 
-            if (Account.Market == TradingMarket.UsdtFutures)
+            if (Account.Market == TradingMarket.UsdtFutures || MoexMarkets.IsMoex(Account.Market))
             {
                 var positions = await _service.FetchPositionsAsync(key, ct).ConfigureAwait(false);
 
@@ -406,7 +455,10 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
     internal async Task<string> ExitAsync(InstrumentKey key, BookCommand command,
         Func<string, bool> confirm, Func<bool> current)
     {
-        if (!CanExecuteTrades || Account.Market is not (TradingMarket.UsdtFutures or TradingMarket.CryptoSpot))
+        if (MoexMarkets.IsMoex(Account.Market))
+            return await ExitQuikAsync(key, command, confirm, current).ConfigureAwait(false);
+
+        if (!CanExecuteTrades || !Capabilities(key).HasFlag(TradingCapabilities.CancelOrders))
             return "Только чтение";
 
         var token = _stop.Token;

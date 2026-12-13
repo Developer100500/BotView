@@ -33,5 +33,10 @@ public sealed record TradingInstrument(
     decimal? AccruedInterest = null,
     decimal? TickValue = null,
     string? SettlementCurrency = null,
-    bool AllowNonPositivePrices = false
+    bool AllowNonPositivePrices = false,
+    string? Isin = null,
+    DateOnly? Maturity = null,
+    Money? BuyCollateral = null,
+    Money? SellCollateral = null,
+    decimal? DailyTurnover = null
 );

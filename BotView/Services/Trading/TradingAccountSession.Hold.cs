@@ -49,12 +49,15 @@ public sealed partial class TradingAccountSession
     internal async Task<string> HoldAsync(MarketOrderRequest request)
     {
         var key = request.Instrument;
+        bool quik = MoexMarkets.IsMoex(Account.Market);
+        if (request.Side == OrderSide.Sell && !Capabilities(key).HasFlag(TradingCapabilities.ShortSelling))
+            return "Короткое удержание недоступно.";
         var state = new HoldState();
         var release = state.Release;
 
         lock (_sync)
         {
-            if (!CanExecuteTrades || Account.Market != TradingMarket.UsdtFutures || !Hedged.HasValue ||
+            if (!CanExecuteTrades || !Capabilities(key).HasFlag(TradingCapabilities.HoldPosition) || !Hedged.HasValue ||
                 !_orderInputs.ContainsKey(key) || !_holds.TryAdd(key, state))
                 return "Удержание недоступно";
         }
@@ -84,7 +87,7 @@ public sealed partial class TradingAccountSession
             if (string.IsNullOrWhiteSpace(entry.Reference.ExchangeOrderId))
                 return "Нет идентификатора входа. Проверьте Orders.";
 
-            while (!Terminal(entry.State) || !entry.FilledQuantity.HasValue)
+            for (int attempt = 0; (!quik || attempt < 20) && (!Terminal(entry.State) || !entry.FilledQuantity.HasValue); attempt++)
             {
                 await Task.Delay(300, token).ConfigureAwait(false);
 
@@ -94,6 +97,9 @@ public sealed partial class TradingAccountSession
                     lock (_sync) _message = "Закрытие не подтверждено";
                 }
             }
+
+            if (!Terminal(entry.State) || !entry.FilledQuantity.HasValue)
+                return "Не удалось сверить удержание. Проверьте F6.";
 
             if (entry.FilledQuantity <= 0)
                 return "Вход не исполнен";
@@ -114,7 +120,7 @@ public sealed partial class TradingAccountSession
 
             var amount = Math.Min(entry.FilledQuantity.Value, position.Quantity);
             var exit = new MarketOrderRequest(key, leg == PositionSide.Long ? OrderSide.Sell : OrderSide.Buy,
-                amount, true, Hedged == true ? leg : null);
+                amount, !quik, Hedged == true ? leg : null, CloseNetPosition: quik);
             var result = await CreateMarketOrderAsync(exit, token).ConfigureAwait(false);
 
             if (!Terminal(result.State) && !string.IsNullOrWhiteSpace(result.Reference.ExchangeOrderId))

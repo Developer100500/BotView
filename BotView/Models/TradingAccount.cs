@@ -5,7 +5,7 @@ namespace BotView.Models;
 
 public enum TradingEnvironment { Testnet, Production }
 
-public enum TradingMarket { CryptoSpot, UsdtFutures, MoexShares, MoexFutures }
+public enum TradingMarket { CryptoSpot, UsdtFutures, MoexShares, MoexFutures, MoexBonds }
 
 /// <summary>Terminal routing metadata; it contains no API credentials.</summary>
 public sealed record QuikAccountOptions(string Host, int Port, string FirmId, string ClientCode,
@@ -14,8 +14,9 @@ public sealed record QuikAccountOptions(string Host, int Port, string FirmId, st
 public sealed record TradingAccountProfile(Guid Id, string Name, string Exchange,
     TradingEnvironment Environment, TradingMarket Market = TradingMarket.CryptoSpot, QuikAccountOptions? Quik = null)
 {
-    public string DisplayName => @$"{Name} · {Exchange} · {Market} · 
-            {(Environment == TradingEnvironment.Testnet ? "Testnet" : "Mainnet")}";
+    public string DisplayName => Quik is { } route
+        ? $"{Name} · {Market} · {route.Host}:{route.Port} · {route.TradeAccount}"
+        : $"{Name} · {Exchange} · {Market} · {(Environment == TradingEnvironment.Testnet ? "Testnet" : "Mainnet")}";
 }
 
 public sealed record TradingAccountsSettings(

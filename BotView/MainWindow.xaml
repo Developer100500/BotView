@@ -9,6 +9,7 @@
         MinHeight="620" MinWidth="980"
         Background="#0B1120" Foreground="#E5E7EB" FontFamily="Segoe UI">
     <Window.Resources>
+        <ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="/BotView;component/DarkDropDownStyles.xaml"/></ResourceDictionary.MergedDictionaries>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         <SolidColorBrush x:Key="SurfaceBrush" Color="#111827"/>
         <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#182235"/>
@@ -79,7 +80,7 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style TargetType="ComboBox">
+        <Style TargetType="ComboBox" BasedOn="{StaticResource DarkDropDownComboBox}">
             <Setter Property="Background" Value="{StaticResource SurfaceRaisedBrush}"/>
             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
             <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
@@ -173,6 +174,7 @@
                 </ListBox>
             </Grid>
         </DataTemplate>
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid>
@@ -603,17 +605,18 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
                         </Style>
                     </DataGrid.CellStyle>
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="120"/>
                         <DataGridTextColumn Header="Ticker" Binding="{Binding Ticker}" Width="150"/>
                         <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" MinWidth="200"/>
-                        <DataGridTextColumn Header="Class" Binding="{Binding ClassCode}" Width="100"/>
+                        <DataGridTextColumn Header="Оборот за день, ₽" Binding="{Binding DailyTurnover, StringFormat=N2, TargetNullValue=—}" Width="145"/>
                         <DataGridTextColumn Header="Lot" Binding="{Binding LotSize, TargetNullValue=—}" Width="90"/>
                         <DataGridTextColumn Header="Price step" Binding="{Binding PriceStep, TargetNullValue=—}" Width="120"/>
+                        <DataGridTextColumn Header="ISIN" Binding="{Binding Instrument.Isin}"/>
+                        <DataGridTextColumn Header="Погашение / экспирация" Binding="{Binding EndDate}"/>
                     </DataGrid.Columns>
                 </DataGrid>
                 <DockPanel Grid.Row="3" Margin="0,10,0,0">
                     <TextBlock Text="{Binding CatalogCountText}" Foreground="{StaticResource TextPrimaryBrush}"/>
-                    <TextBlock Text="Ctrl + ЛКМ → Стакан · QUIK только чтение"
+                    <TextBlock Text="ЛКМ → График · Ctrl + ЛКМ → График и стакан"
                                Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right"/>
                 </DockPanel>
             </Grid>
@@ -624,7 +627,26 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
             <DockPanel>
                 <TextBlock Text="{Binding ChartRoute}" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="SemiBold"
                            Visibility="{Binding IsChartMode, Converter={StaticResource BoolToVis}}"/>
-                <TextBlock x:Name="QuikStatus" Text="Свечи QUIK пока недоступны" Foreground="{StaticResource TextMutedBrush}" FontSize="11"
+                <Button Content="Инструменты QUIK" Click="ShowQuikCatalog" Margin="8,0"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        Visibility="{Binding HasQuikChart, Converter={StaticResource BoolToVis}}"/>
+                <DockPanel Visibility="{Binding HasQuikChart, Converter={StaticResource BoolToVis}}"
+                           DockPanel.Dock="Right" MaxWidth="530">
+                    <Button DockPanel.Dock="Right" Content="Повторить" Click="ReloadQuikChart" Margin="8,0,0,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource ToolbarButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding QuikChartStatus}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <TextBlock Text="{Binding QuikChartStatus}" Foreground="#FBBF24" FontSize="11"
+                               TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="QuikStatus" Text="Выберите инструмент QUIK" Foreground="{StaticResource TextMutedBrush}" FontSize="11"
                            Visibility="{Binding IsInstrumentCatalogMode, Converter={StaticResource BoolToVis}}"/>
                 <TextBlock Text="{Binding RenderTimeText}" Foreground="{StaticResource TextMutedBrush}"
                            Visibility="{Binding IsChartMode, Converter={StaticResource BoolToVis}}"

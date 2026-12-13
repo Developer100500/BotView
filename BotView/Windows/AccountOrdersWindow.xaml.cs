@@ -13,7 +13,11 @@ public partial class AccountOrdersWindow : Window
     public AccountOrdersWindow(TradingSessionManager manager, TradingAccountProfile profile, InstrumentKey instrument)
     {
         InitializeComponent();
-        _viewModel = new(manager, profile, instrument);
+        _viewModel = new AccountOrdersViewModel(manager, profile, instrument);
+        _viewModel.ConfirmQuikJournal = details => MessageBox.Show(this,
+            "Сверьте заявки, стоп-заявки и сделки в терминале QUIK. Подтвердите, только если результат каждой транзакции установлен.\n\n" + details,
+            "Сверка транзакций QUIK", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+            == MessageBoxResult.Yes;
         _viewModel.ConfirmCancelAllAsync = batch => Task.FromResult(MessageBox.Show(this,
             $"Cancel {batch.Orders.Count} orders for {instrument.SecurityId}?\n{_viewModel.ContextText}\nAccount: {batch.Account.AccountId}\nIncludes orders created outside BotView.",
             "Cancel all orders for pair", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);

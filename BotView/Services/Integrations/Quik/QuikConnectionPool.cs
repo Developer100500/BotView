@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Sockets;
 using System.Text;
 using System.Runtime.ExceptionServices;
@@ -62,13 +63,16 @@ internal static class QuikConnectionPool
                         catch (AggregateException ex) when (ex.Flatten().InnerExceptions.All(e => e is SocketException or OperationCanceledException)) { }
                     }
 
+                    // QUIKSharp starts its socket workers here. They inherit the culture used
+                    // by its transaction field converters when serializing decimal strings.
+                    CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
                     Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
                     var classes = new ClassFunctions(options.Port, options.Host);
                     Service = classes.QuikService;
                     Service.DefaultSendTimeout = TimeSpan.FromSeconds(options.RequestTimeoutSeconds);
 
                     try { return new QuikSharp.Quik(options.Port, null, options.Host); }
-                    catch (AggregateException ex) when (ex.InnerExceptions.Count == 1)
+                    catch (AggregateException ex) when (ex.Flatten().InnerExceptions.Count == 1)
                     {
                         ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
 

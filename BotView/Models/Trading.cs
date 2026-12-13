@@ -8,6 +8,25 @@ public sealed record TradingAccountContext(
 
 public enum OrderType { Market, Limit, Stop, StopLimit }
 
+[Flags]
+public enum TradingCapabilities
+{
+    None = 0, Limit = 1 << 0, Market = 1 << 1, PostOnly = 1 << 2,
+    ConditionalOrders = 1 << 3, StopLoss = 1 << 4, TakeProfit = 1 << 5,
+    TrailingStop = 1 << 6, TrailingTakeProfit = 1 << 7, ShortSelling = 1 << 8,
+    ClosePosition = 1 << 9, HoldPosition = 1 << 10, NativeReduceOnly = 1 << 11,
+    HedgeMode = 1 << 12, SetLeverage = 1 << 13, MonetaryQuantity = 1 << 14,
+    CancelOrders = 1 << 15, ServerProtection = 1 << 16, LocalProtection = 1 << 17
+}
+
+public enum ConditionalPurpose { Entry, StopLoss, TakeProfit, Bracket }
+
+/// <summary>Defines trigger and resulting order prices separately, in native quotation units.</summary>
+public sealed record ConditionalOrderRequest(InstrumentKey Instrument, OrderSide Side, decimal Quantity,
+    ConditionalPurpose Purpose, decimal Trigger, decimal? LimitPrice = null, decimal? StopLossTrigger = null,
+    decimal? TrailOffset = null, decimal? ProtectiveSpread = null, PositionSide? PositionSide = null,
+    OrderReference? ActivationOrder = null);
+
 public enum OrderSide { Buy, Sell }
 
 public enum PositionSide { Long, Short }
@@ -20,7 +39,8 @@ public sealed record LimitOrderRequest(InstrumentKey Instrument, OrderSide Side,
 
 /// <summary>Market order in native units, with no price or Post-only. Hedged comes from the session.</summary>
 public sealed record MarketOrderRequest(InstrumentKey Instrument, OrderSide Side, decimal Quantity,
-    bool ReduceOnly = false, PositionSide? PositionSide = null, bool? Hedged = null, decimal? Trigger = null, bool TakeProfit = false);
+    bool ReduceOnly = false, PositionSide? PositionSide = null, bool? Hedged = null, decimal? Trigger = null, bool TakeProfit = false,
+    bool CloseNetPosition = false);
 
 /// <summary>Exchange order identity is scoped by the bound account and full listing key.</summary>
 public enum OrderCategory { Regular, Conditional }
@@ -33,7 +53,8 @@ public sealed record OrderSnapshot(
     OrderReference Reference, string? ClientOrderId, OrderSide Side, OrderType Type, OrderState State,
     decimal Quantity, decimal? FilledQuantity, decimal? RemainingQuantity, decimal? Price,
     decimal? AverageFillPrice, DateTimeOffset? CreatedAt, DateTimeOffset UpdatedAt, string? StatusReason = null,
-    PositionSide? PositionSide = null, bool? ReduceOnly = null, decimal? Trigger = null, bool? TakeProfit = null);
+    PositionSide? PositionSide = null, bool? ReduceOnly = null, decimal? Trigger = null, bool? TakeProfit = null, decimal? SecondaryTrigger = null, OrderReference? LinkedOrder = null,
+    ConditionalPurpose? Purpose = null);
 
 /// <summary>Sanitized application error. Never include raw provider responses or credentials.</summary>
 public sealed record TradingError(string Code, string Message);
@@ -47,7 +68,7 @@ public sealed record AccountBalance(string Currency, decimal? Total, decimal? Av
 public sealed record PositionSnapshot(
     InstrumentKey Instrument, PositionSide Side, decimal Quantity, QuantityUnit QuantityUnit,
     decimal? AveragePrice = null, Money? UnrealizedPnl = null, Money? InitialMargin = null,
-    decimal? Leverage = null, bool? Hedged = null, string? MarginMode = null);
+    decimal? Leverage = null, bool? Hedged = null, string? MarginMode = null, decimal? AvailableQuantity = null);
 
 public sealed record MarginSnapshot(
     string Currency, decimal? Equity = null, decimal? AvailableFunds = null,

@@ -46,12 +46,10 @@ public sealed class QuikOrderBookService : IOrderBookService
     public Task<IOrderBookSubscription> SubscribeAsync(string connection, TradingInstrument instrument, TradingEnvironment environment,
         TradingMarket market, CancellationToken ct = default)
     {
-        if (instrument.Key.Venue != "MOEX" || instrument.Key.Board is not ("TQBR" or "SPBFUT"))
-            throw new NotSupportedException("Стакан QUIK поддерживает TQBR и SPBFUT.");
+        if (!MoexMarkets.Matches(instrument.Key, market))
+            throw new ArgumentException("The depth market does not match its listing.");
         if (_expectedConnection is not null && connection != _expectedConnection)
             throw new ArgumentException("The depth request belongs to a different terminal connection.");
-        if (market != (instrument.Key.Board == "SPBFUT" ? TradingMarket.MoexFutures : TradingMarket.MoexShares))
-            throw new ArgumentException("The depth market does not match its listing.");
 
         ct.ThrowIfCancellationRequested();
 
@@ -96,7 +94,7 @@ public sealed class QuikOrderBookService : IOrderBookService
                     return;
 
                 _version++;
-                _current = new(snapshot, OrderBookConnection.Live, "QUIK · только чтение");
+                _current = new(snapshot, OrderBookConnection.Live, "QUIK · Level II");
             }
         }
 
@@ -123,7 +121,7 @@ public sealed class QuikOrderBookService : IOrderBookService
                     lock (_sync)
                     {
                         if (version == _version)
-                            _current = new(snapshot, OrderBookConnection.Live, "QUIK · только чтение");
+                            _current = new(snapshot, OrderBookConnection.Live, "QUIK · Level II");
                     }
                 }
                 catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }

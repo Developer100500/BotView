@@ -65,7 +65,7 @@ internal sealed class QuikTransactionClient : IQuikTransactionClient
         // QUIKSharp assigns TRANS_ID synchronously before dispatching the native request.
         void Receive(TransactionReply reply)
         {
-            if (reply.TransID == transaction.TRANS_ID && reply.Status is not (0 or 1))
+            if (reply.TransID == transaction.TRANS_ID && !QuikTransactionStatus.InProgress(reply.Status))
                 completion.TrySetResult(reply);
         }
 
@@ -77,13 +77,13 @@ internal sealed class QuikTransactionClient : IQuikTransactionClient
             var id = await send(transaction).WaitAsync(timeout, token).ConfigureAwait(false);
 
             if (id <= 0)
-                throw new TradingServiceException(new TradingError("TransactionRejected", "QUIK rejected the transaction before exchange acknowledgement."));
+                throw new TradingServiceException(new TradingError("TransactionRejected", "QUIK отклонил транзакцию при отправке. Подробности доступны в сообщениях терминала."));
 
             return await completion.Task.WaitAsync(timeout, token).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
-            throw new TradingServiceException(new TradingError("OutcomeUnknown", "QUIK transaction outcome is unknown. Check terminal orders before submitting again."));
+            throw new TradingServiceException(new TradingError("OutcomeUnknown", "Результат транзакции QUIK неизвестен. Сверьте заявки в F6 перед повторной отправкой."));
         }
         finally
         {

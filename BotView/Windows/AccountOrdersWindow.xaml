@@ -4,7 +4,12 @@
         Title="{Binding Title}" Width="1050" Height="580" MinWidth="720" MinHeight="360"
         Background="#0B1120" Foreground="#E5E7EB" FontFamily="Segoe UI" WindowStartupLocation="CenterOwner">
     <Window.Resources>
-        <ResourceDictionary Source="TradingWindowStyles.xaml"/>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="TradingWindowStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        </ResourceDictionary>
     </Window.Resources>
     <Grid Margin="12">
         <Grid.RowDefinitions>
@@ -20,6 +25,7 @@
             <StackPanel>
                 <TextBlock Text="{Binding AccountIdentity}" Style="{StaticResource OptionalText}"/>
                 <TextBlock Text="{Binding ConnectionStatus}" Style="{StaticResource OptionalText}"/>
+                <TextBlock Text="{Binding QuikAccountSummary}" Style="{StaticResource OptionalText}"/>
             </StackPanel>
         </DockPanel>
         <TabControl Grid.Row="2" Background="#182235" BorderBrush="#334155" Padding="4">
@@ -35,6 +41,8 @@
                             <DataGridTextColumn Header="Position" Binding="{Binding PositionSide}"/>
                             <DataGridTextColumn Header="Reduce-only" Binding="{Binding ReduceOnly}"/>
                             <DataGridTextColumn Header="Price" Binding="{Binding Price}"/>
+                            <DataGridTextColumn Header="Trigger" Binding="{Binding Trigger}"/>
+                            <DataGridTextColumn Header="SL trigger" Binding="{Binding SecondaryTrigger}"/>
                             <DataGridTextColumn Header="Quantity" Binding="{Binding Quantity}"/>
                             <DataGridTextColumn Header="Filled" Binding="{Binding FilledQuantity}"/>
                             <DataGridTextColumn Header="Remaining" Binding="{Binding RemainingQuantity}"/>
@@ -46,6 +54,8 @@
                     <WrapPanel Grid.Row="1" Margin="0,8,0,0">
                         <Button Content="Cancel selected" Command="{Binding CancelSelectedCommand}" Margin="0,0,8,0"/>
                         <Button Content="Cancel all for pair" Command="{Binding CancelAllCommand}"/>
+                        <Button Content="Сверка транзакций QUIK" Command="{Binding CheckQuikJournalCommand}" Margin="8,0,0,0"
+                                Visibility="{Binding IsQuik, Converter={StaticResource BoolToVis}}"/>
                     </WrapPanel>
                 </Grid>
             </TabItem>

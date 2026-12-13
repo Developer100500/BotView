@@ -224,8 +224,8 @@ namespace BotView.ViewModels
         private List<string>? _contractSymbols;
         private int _catalogRevision;
         internal CandleCacheKey ChartKey => new CandleCacheKey(SelectedExchange, SelectedSymbol,
-            SelectedTimeframe, _environment, _market);
-        public string ChartRoute => $"{SelectedExchange} · {SelectedSymbol} · {_market} · {_environment}";
+            SelectedTimeframe, _environment, _market, _quikListing?.Key, _quikTerminal);
+        public string ChartRoute => HasQuikChart ? $"{SelectedSymbol} · {_quikTerminal}" : $"{SelectedExchange} · {SelectedSymbol} · {_market} · {_environment}";
 
         /// <summary>Loads the next search catalog for market and environment without switching the chart.</summary>
         internal async Task LoadMarketAsync(TradingMarket market, TradingEnvironment environment)
@@ -604,12 +604,14 @@ namespace BotView.ViewModels
                     return;
                 }
 
-                if (!string.Equals(_loadedSymbolsExchange, exchange, StringComparison.OrdinalIgnoreCase))
+                if (!HasQuikChart && !string.Equals(_loadedSymbolsExchange, exchange, StringComparison.OrdinalIgnoreCase))
                 {
                     await LoadExchangeSymbolsAsync(exchange, ct);
                 }
 
                 ct.ThrowIfCancellationRequested();
+                if (HasQuikChart)
+                    QuikChartStatus = "";
                 var key = ChartKey;
                 await SwitchSubscriptionAsync(key, ct);
             }
@@ -623,7 +625,9 @@ namespace BotView.ViewModels
 
                 if (_isReady && ReferenceEquals(_selectionLoadCts, source))
                 {
-                    if (catalogMode)
+                    if (HasQuikChart)
+                        QuikChartStatus = ex.Message;
+                    else if (catalogMode)
                         CatalogErrorText = (_catalogInstruments.Count > 0 ? "List was not refreshed. " : "") + ex.Message;
                     else ErrorOccurred?.Invoke("Loading error", $"Could not load the selected market.\n\n{ex.Message}");
                 }
@@ -1192,7 +1196,10 @@ namespace BotView.ViewModels
                 _subscription = null;
                 CurrentSeries = null;
 
-                ErrorOccurred?.Invoke("Свечи недоступны", $"{ChartRoute}\n{ex.Message}");
+                if (HasQuikChart)
+                    QuikChartStatus = ex.Message;
+                else
+                    ErrorOccurred?.Invoke("Свечи недоступны", $"{ChartRoute}\n{ex.Message}");
             }
         }
 

@@ -14,8 +14,13 @@ public sealed partial class TradingAccountSession
     /// <summary>Arms the automatic rules in settings for this session and listing key.</summary>
     internal void ArmProtection(InstrumentKey key, InstrumentCommandSettings settings)
     {
-        if (Account.Market == TradingMarket.UsdtFutures && CanExecuteTrades && Hedged.HasValue)
+        if (Capabilities(key).HasFlag(TradingCapabilities.ServerProtection) && CanExecuteTrades && Hedged.HasValue)
+        {
+            if (MoexMarkets.IsMoex(Account.Market))
+                _quikArmedAt.TryAdd(key, DateTimeOffset.UtcNow);
+
             _rules[key] = settings.Copy();
+        }
     }
 
     /// <summary>Prevents automatic entry on future positions for key while keeping existing protection managed.</summary>
@@ -42,6 +47,9 @@ public sealed partial class TradingAccountSession
     /// <summary>Reconciles key with exchange positions and orders, optionally replacing manual leg, kind and price.</summary>
     internal async Task<string> ProtectAsync(InstrumentKey key, (PositionSide? Leg, bool Profit, decimal Price)? manual = null)
     {
+        if (MoexMarkets.IsMoex(Account.Market))
+            return await ProtectQuikAsync(key, manual).ConfigureAwait(false);
+
         if (!_rules.ContainsKey(key))
             return "Защита не активна";
 

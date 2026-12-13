@@ -16,7 +16,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
 
     /// <summary>Verifies real stock/futures depth and continued reading after another consumer closes.</summary>
     [Fact]
-    [Trait("Category", "QuikLive")]
+    [Trait("Category", "QuikLiveRead")]
     public async Task LiveDepthAndSharedConnectionReadOnly()
     {
         RequireOptIn();
@@ -31,11 +31,11 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
 
         Assert.True(await reader.ConnectedAsync(Ct));
 
-        foreach (var board in new[] { "TQBR", "SPBFUT" })
+        foreach (var board in MoexMarkets.Boards.Keys.Where(b => instruments.Any(i => i.Key.Board == b)))
         {
             var instrument = await FindDepthAsync(reader, instruments, board);
             var service = new QuikOrderBookService(options);
-            var market = board == "SPBFUT" ? TradingMarket.MoexFutures : TradingMarket.MoexShares;
+            var market = MoexMarkets.Boards[board];
             var connection = $"quik:{options.Host}:{options.Port}";
             await using var first = await service.SubscribeAsync(connection, instrument, TradingEnvironment.Production, market, Ct);
             await using var second = await service.SubscribeAsync(connection, instrument, TradingEnvironment.Production, market, Ct);
@@ -51,6 +51,33 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
             Assert.Equal(instrument.Key, snapshot.Market.Instrument!.Key);
             Assert.Empty(assertions.Failures);
             output.WriteLine($"{instrument.Symbol}: bid levels={snapshot.Bids.Count}, ask levels={snapshot.Asks.Count}; closing another consumer preserved live reading.");
+        }
+    }
+
+    /// <summary>Checks versioned candle paging for a terminal configured with BotViewQuik.lua.</summary>
+    [Fact]
+    [Trait("Category", "QuikLiveRead")]
+    public async Task LiveCandleHistoryUsesExactClassAndExclusiveBoundary()
+    {
+        RequireOptIn();
+        await using var catalog = new QuikInstrumentProvider();
+        var rows = await catalog.GetInstrumentsAsync(Ct);
+
+        foreach (var board in MoexMarkets.Boards.Keys)
+        {
+            var listing = rows.FirstOrDefault(row => row.Key.Board == board && row.Key.SecurityId == "SBER")
+                ?? rows.FirstOrDefault(row => row.Key.Board == board);
+            if (listing is null)
+                continue;
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            var recent = await catalog.GetCandlesAsync(listing.Key, "1d", null, 2, timeout.Token);
+            if (recent.Length == 0)
+                continue;
+
+            var older = await catalog.GetCandlesAsync(listing.Key, "1d", recent[0].OpenTimeUtc, 2, timeout.Token);
+            Assert.All(older, bar => Assert.True(bar.Timestamp < recent[0].Timestamp));
         }
     }
 
@@ -82,7 +109,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
 
     /// <summary>Discovers account details in memory and reads available account tables without saving profiles or logging identifiers.</summary>
     [Fact]
-    [Trait("Category", "QuikLive")]
+    [Trait("Category", "QuikLiveRead")]
     public async Task LiveAccountTablesReadOnly()
     {
         RequireOptIn();
@@ -96,7 +123,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
 
         Assert.NotEmpty(accountDetails);
 
-        foreach (var board in new[] { "TQBR", "SPBFUT" })
+        foreach (var board in MoexMarkets.Boards.Keys.Where(b => instruments.Any(i => i.Key.Board == b)))
         {
             var details = accountDetails.FirstOrDefault(r => r.Classes.Contains(board, StringComparison.Ordinal));
 
@@ -109,7 +136,7 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
             var instrument = instruments.Where(i => i.Key.Board == board)
                 .OrderByDescending(i => i.Key.SecurityId == "SBER" || i.Key.SecurityId.StartsWith("Si", StringComparison.OrdinalIgnoreCase)).First();
             var profile = new TradingAccountProfile(Guid.NewGuid(), "Read-only live verification", "quik",
-                TradingEnvironment.Production, board == "SPBFUT" ? TradingMarket.MoexFutures : TradingMarket.MoexShares,
+                TradingEnvironment.Production, MoexMarkets.Boards[board],
                 new(options.Host, options.Port, details.Firm, details.Client, details.Account, details.LimitKind));
             await using var service = new QuikTradingService(profile);
 
@@ -119,6 +146,12 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
             var orders = await StepAsync($"{board} regular/conditional orders", () => service.FetchOpenOrdersAsync(instrument.Key, Ct));
             var trades = await StepAsync($"{board} executions", () => service.FetchMyTradesAsync(instrument.Key, Ct));
             var positions = await StepAsync($"{board} positions", () => service.FetchPositionsAsync(instrument.Key, Ct));
+            await using var executable = TradingServiceFactory.CreateMoexService(profile);
+            Assert.False(executable.CanExecuteTrades);
+            await executable.AuthorizeAsync(true, Ct, instrument.Key);
+            Assert.True(executable.CanExecuteTrades);
+            await executable.AuthorizeAsync(false, Ct);
+            Assert.False(executable.CanExecuteTrades);
 
             Assert.Equal(service.Account, balance.Account);
             Assert.All(orders, o => Assert.Equal(instrument.Key, o.Reference.Instrument));

@@ -34,6 +34,9 @@ public sealed class OrderInputCalculator
             quantity /= one;
         }
 
+        if (currency == OrderQuantityCurrency.Base && _instrument.Key.Venue == "MOEX" && decimal.Floor(quantity) != quantity)
+            throw new ArgumentException("Для QUIK укажите целое количество лотов или контрактов.");
+
         return _service.AmountToPrecision(_instrument.Key, quantity);
     }
 
@@ -62,6 +65,12 @@ public sealed class OrderInputCalculator
 
         return OrderNotional(quantity, price) / leverage;
     }
+
+    /// <summary>Values quantity at price using the instrument settlement currency if available.</summary>
+    public Money? MonetaryValue(decimal quantity, decimal price) =>
+        TradingValueCalculator.Calculate(_instrument, quantity, price);
+
+    public TradingInstrument Instrument => _instrument;
 
     private decimal ContractSize => _instrument.ContractSize ?? 1m;
 }

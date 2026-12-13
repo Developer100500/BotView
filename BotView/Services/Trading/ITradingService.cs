@@ -10,6 +10,14 @@ public interface ITradingService : IAsyncDisposable
     /// <summary>Read-only adapters explicitly disable mutations while retaining account display support.</summary>
     bool CanExecuteTrades => true;
 
+    /// <summary>Returns the operations supported by this account and instrument.</summary>
+    TradingCapabilities GetCapabilities(InstrumentKey instrument) =>
+        TradingCapabilityDefaults.Crypto(Account.Market);
+
+    /// <summary>Submits request as an actual conditional transaction under token ct.</summary>
+    Task<OrderSnapshot> CreateConditionalOrderAsync(ConditionalOrderRequest request, CancellationToken ct = default) =>
+        throw new NotSupportedException("Нет отдельного маршрута условной заявки.");
+
     /// <summary>Loads native units and precision metadata for the selected listing.</summary>
     Task<TradingInstrument> FetchInstrumentAsync(InstrumentKey instrument, CancellationToken ct = default);
 
@@ -65,4 +73,19 @@ public interface ITradingService : IAsyncDisposable
 
     /// <summary>Reads one detached account balance update.</summary>
     Task<AccountSnapshot> WatchBalanceAsync(CancellationToken ct = default);
+}
+
+
+internal static class TradingCapabilityDefaults
+{
+    /// <summary>Returns the established feature set of the crypto adapter for market.</summary>
+    internal static TradingCapabilities Crypto(TradingMarket market) =>
+        TradingCapabilities.Limit | TradingCapabilities.Market | TradingCapabilities.PostOnly |
+        TradingCapabilities.MonetaryQuantity | TradingCapabilities.CancelOrders |
+        (market == TradingMarket.UsdtFutures
+            ? TradingCapabilities.ConditionalOrders | TradingCapabilities.StopLoss | TradingCapabilities.TakeProfit |
+              TradingCapabilities.TrailingStop | TradingCapabilities.TrailingTakeProfit | TradingCapabilities.ShortSelling |
+              TradingCapabilities.ClosePosition | TradingCapabilities.HoldPosition | TradingCapabilities.NativeReduceOnly |
+              TradingCapabilities.HedgeMode | TradingCapabilities.SetLeverage | TradingCapabilities.ServerProtection |
+              TradingCapabilities.LocalProtection : TradingCapabilities.None);
 }

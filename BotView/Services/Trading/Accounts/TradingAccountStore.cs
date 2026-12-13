@@ -86,7 +86,7 @@ public sealed class TradingAccountStore : ITradingAccountStore, ITradingProfileN
             {
                 var quik = profile.Quik;
 
-                if (profile.Market is not (TradingMarket.MoexShares or TradingMarket.MoexFutures) || quik is null ||
+                if (!MoexMarkets.IsMoex(profile.Market) || quik is null ||
                     string.IsNullOrWhiteSpace(quik.Host) || quik.Port is < 1 or > 65534 ||
                     string.IsNullOrWhiteSpace(quik.FirmId) || string.IsNullOrWhiteSpace(quik.TradeAccount) ||
                     quik.ClientCode is null || quik.LimitKind < 0)

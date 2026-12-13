@@ -1,3 +1,5 @@
+using BotView.Services.Integrations.Quik;
+using System.Collections.Concurrent;
 using BotView.Services.Integrations.Ccxt;
 using System.Diagnostics;
 using System.Net.Http;
@@ -13,6 +15,7 @@ public sealed class ExchangeService : IExchangeService
 {
     private readonly Dictionary<string, IInstrumentProvider> _providers;
     private readonly Dictionary<string, IInstrumentProvider> _routes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, QuikInstrumentProvider> _quikRoutes = new(StringComparer.OrdinalIgnoreCase);
     private readonly IExchangeLogger? _logger;
     private readonly ExchangePerformanceMetrics _performanceMetrics = new();
     private readonly Dictionary<InitialCacheKey, (Candle[] Candles, DateTime At)> _cache = new();
@@ -74,6 +77,15 @@ public sealed class ExchangeService : IExchangeService
         if (_providers.TryGetValue(exchange, out var provider) || _routes.TryGetValue(exchange, out provider))
             return provider;
 
+        if (_providers.TryGetValue("quik", out var quik) && quik is QuikInstrumentProvider &&
+            exchange.StartsWith("quik:", StringComparison.OrdinalIgnoreCase))
+        {
+            var split = exchange.LastIndexOf(':');
+            if (split > 5 && int.TryParse(exchange[(split + 1)..], out var port) && port is >= 1 and <= 65534)
+                return _quikRoutes.GetOrAdd(exchange, _ => new QuikInstrumentProvider(
+                    QuikConnectionOptions.Load() with { Host = exchange[5..split], Port = port }));
+        }
+
         throw new NotSupportedException($"Exchange '{exchange}' is not supported.");
     }
 
@@ -120,6 +132,10 @@ public sealed class ExchangeService : IExchangeService
 
     private static async Task<InstrumentKey> ResolveAsync(IMarketDataProvider provider, string symbol, CancellationToken ct)
     {
+        if (provider is QuikInstrumentProvider && symbol.Split(':', 2) is [var board, var sec] &&
+            MoexMarkets.Boards.ContainsKey(board) && !string.IsNullOrWhiteSpace(sec))
+            return MoexMarkets.Key(board, sec);
+
         var instruments = await provider.GetInstrumentsAsync(ct).ConfigureAwait(false);
         var matches = instruments
             .Where(i => string.Equals(i.Symbol, symbol, StringComparison.OrdinalIgnoreCase))
@@ -396,7 +412,7 @@ public sealed class ExchangeService : IExchangeService
             return;
 
         ClearCache();
-        await Task.WhenAll(_providers.Values.Concat(_routes.Values).Select(p => p.DisposeAsync().AsTask())).ConfigureAwait(false);
+        await Task.WhenAll(_providers.Values.Concat(_routes.Values).Concat(_quikRoutes.Values).Select(p => p.DisposeAsync().AsTask())).ConfigureAwait(false);
     }
 
     public void LogDetailedPerformanceMetrics()

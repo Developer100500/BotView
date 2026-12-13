@@ -37,6 +37,7 @@ public sealed class QuikInstrumentProviderTests
         Assert.Equal("TQBR:SAME", share.Symbol);
         Assert.Equal("Sberbank", share.Name);
         Assert.Equal(10m, share.LotSize);
+        Assert.Equal(12345.67m, share.DailyTurnover);
         Assert.Equal(0.01m, share.PriceStep);
         Assert.Equal(QuantityUnit.Lots, share.QuantityUnit);
         Assert.Equal(PriceQuotation.CurrencyPerUnit, share.PriceQuotation);
@@ -61,13 +62,14 @@ public sealed class QuikInstrumentProviderTests
     [InlineData("")]
     [InlineData("SPBOPT")]
     [InlineData("TQOB")]
+    [InlineData("TQCB")]
     public async Task MissingClassesAreEmptyAndUnsupportedClassesAreNeverQueried(string available)
     {
         var client = new FakeQuikClient { Classes = [available] };
         await using var provider = new QuikInstrumentProvider(() => client);
         var result = await provider.GetInstrumentsAsync(Ct);
 
-        Assert.Equal(available == "TQOB" ? 1 : 0, result.Count);
+        Assert.Equal(available is "TQOB" or "TQCB" ? 1 : 0, result.Count);
         Assert.DoesNotContain("SPBOPT", client.RequestedClasses);
     }
 
@@ -221,7 +223,8 @@ public sealed class QuikInstrumentProviderTests
 
         public Task<QuikSecurityDescription> GetSecurityAsync(string classCode, string code, CancellationToken ct) =>
             Task.FromResult(new QuikSecurityDescription(classCode == "TQBR" ? "Sberbank" : "",
-                classCode == "TQOB" ? "Full bond name" : "", 10, 0.01));
+                classCode == "TQOB" ? "Full bond name" : "", 10, 0.01,
+                DailyTurnover: classCode == "TQBR" ? 12345.67m : null));
 
         public ValueTask DisposeAsync()
         {

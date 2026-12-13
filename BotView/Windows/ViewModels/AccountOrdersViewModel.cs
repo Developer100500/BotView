@@ -27,7 +27,47 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
         CancelSelectedCommand = new RelayCommand(_ => CancelSelectedAsync(), _ => CanCancel && SelectedOrder is { } order &&
             !TradingAccountSession.Terminal(order.State));
         CancelAllCommand = new RelayCommand(_ => CancelAllAsync(), _ => CanCancel);
+        CheckQuikJournalCommand = new RelayCommand(_ => CheckQuikJournalAsync(),
+            _ => IsQuik && !_disposed && !_busy && !_binding && _session?.Current.Connected == true);
         ReconnectCommand = new RelayCommand(_ => BindAsync(), _ => !_disposed && !_busy && !_binding);
+    }
+
+    public bool IsQuik => Profile.Exchange == "quik";
+    public RelayCommand CheckQuikJournalCommand { get; }
+    public Func<string, bool>? ConfirmQuikJournal { get; set; }
+
+    /// <summary>Reconciles uncertain QUIK writes and asks about any specific records still unmatched.</summary>
+    private async Task CheckQuikJournalAsync()
+    {
+        if (_session is not { } session || !IsQuik || _revision != _manager.Revision)
+            return;
+
+        _busy = true;
+        Changed();
+
+        try
+        {
+            var entries = await session.UnresolvedQuikAsync(Instrument, _token);
+            if (entries.Length == 0)
+                OperationStatus = "Неопределённых транзакций нет";
+            else
+            {
+                var details = string.Join(Environment.NewLine, entries.Select(e =>
+                    $"{e.SentAt.ToLocalTime():g} · {e.Action} · TRANS_ID {e.TransactionId ?? "—"} · заявка {e.Target ?? "—"}"));
+
+                if (ConfirmQuikJournal?.Invoke(details) == true && !_disposed && _revision == _manager.Revision && _session == session)
+                {
+                    await session.ResolveQuikAsync(Instrument, entries.Select(e => e.Id).ToHashSet(), _token);
+                    OperationStatus = "Сверка записана";
+                }
+            }
+        }
+        catch (Exception ex) { OperationStatus = TradingErrorText.FromException(ex); }
+        finally
+        {
+            _busy = false;
+            Changed();
+        }
     }
 
     public TradingAccountProfile Profile { get; }
@@ -40,7 +80,7 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             if (Profile.Exchange == "quik")
-                return "QUIK · read only";
+                return _session?.CanExecuteTrades == true ? "QUIK · торговля" : "QUIK · просмотр";
 
             return Profile.Environment == TradingEnvironment.Testnet ? "Testnet" : "MAINNET · live trading";
         }
@@ -61,6 +101,24 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
 
     public string ConnectionStatus => _binding ? "Connecting account…" : _session?.Current.Message ?? _status;
 
+    public string QuikAccountSummary
+    {
+        get
+        {
+            if (Profile.Exchange != "quik" || _session?.Current.Balance is not { } balance)
+                return "";
+
+            var money = (balance.Balances ?? []).Select(m =>
+                $"{m.Currency} · остаток {m.Total} · доступно {m.Available} · заблокировано {m.Reserved}");
+            var margins = (balance.Margins ?? []).Select(m =>
+                $"{m.Currency} · ГО {m.InitialMargin} · доступно {m.AvailableFunds} · вариационная маржа {m.VariationMargin}");
+            var positions = (balance.Positions ?? []).Where(p => p.Instrument == Instrument).Select(p =>
+                $"{p.Side} {p.Quantity} {p.QuantityUnit} · средняя {p.AveragePrice?.ToString() ?? "—"}");
+
+            return string.Join(Environment.NewLine, money.Concat(margins).Concat(positions));
+        }
+    }
+
     public string OperationStatus { get; private set; } = "";
     public IReadOnlyList<OrderSnapshot> Orders { get; private set; } = [];
     public IReadOnlyList<ExecutionSnapshot> Executions { get; private set; } = [];
@@ -69,7 +127,7 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand ReconnectCommand { get; }
     public Func<CancelBatch, Task<bool>>? ConfirmCancelAllAsync { get; set; }
 
-    private bool CanCancel => Profile.Exchange != "quik" && !_disposed && !_busy && !_binding && _session?.Current.Connected == true && _revision == _manager.Revision;
+    private bool CanCancel => _session?.CanExecuteTrades == true && !_disposed && !_busy && !_binding && _session?.Current.Connected == true && _revision == _manager.Revision;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -104,7 +162,7 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
         {
             var current = _manager.Settings().Profiles.SingleOrDefault(p => p.Id == Profile.Id);
 
-            if (current is null || current.Exchange != Profile.Exchange || current.Environment != Profile.Environment || current.Market != Profile.Market)
+            if (current is null || current.Exchange != Profile.Exchange || current.Environment != Profile.Environment || current.Market != Profile.Market || current.Quik != Profile.Quik)
             {
                 _status = "The original account profile is unavailable or its connection settings changed.";
 
@@ -244,6 +302,7 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
         CancelSelectedCommand.RaiseCanExecuteChanged();
         CancelAllCommand.RaiseCanExecuteChanged();
         ReconnectCommand.RaiseCanExecuteChanged();
+        CheckQuikJournalCommand.RaiseCanExecuteChanged();
     }
 
     /// <summary>Stops this view's work without disposing the shared session or canceling exchange orders.</summary>

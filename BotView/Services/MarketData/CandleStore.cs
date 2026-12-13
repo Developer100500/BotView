@@ -5,12 +5,13 @@ namespace BotView.Services.MarketData;
 
 /// <summary>Exchange identifies a provider connection; initial batch size does not identify a series.</summary>
 public readonly record struct CandleCacheKey(string Exchange, string Symbol, string Timeframe,
-    TradingEnvironment Environment = TradingEnvironment.Production, TradingMarket Market = TradingMarket.CryptoSpot)
+    TradingEnvironment Environment = TradingEnvironment.Production, TradingMarket Market = TradingMarket.CryptoSpot,
+    InstrumentKey? NativeListing = null, string? TerminalConnection = null)
 {
-    public InstrumentKey Listing => new InstrumentKey(Exchange,
+    public InstrumentKey Listing => NativeListing ?? new InstrumentKey(Exchange,
         Market == TradingMarket.UsdtFutures ? "futures" : "spot", "", Symbol);
-    public string Connection => Environment == TradingEnvironment.Production && Market == TradingMarket.CryptoSpot
-        ? Exchange : $"{Exchange}/{Environment}/{Market}";
+    public string Connection => TerminalConnection ?? (Environment == TradingEnvironment.Production && Market == TradingMarket.CryptoSpot
+        ? Exchange : $"{Exchange}/{Environment}/{Market}");
 }
 
 /// <summary>Owns the shared candle series for each market data key.</summary>
