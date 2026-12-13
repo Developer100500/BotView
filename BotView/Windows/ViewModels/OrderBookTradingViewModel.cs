@@ -402,6 +402,10 @@ public sealed partial class OrderBookViewModel
     {
         get
         {
+            // Without a connected account there is nothing to preview; avoid throwing on every 50 ms refresh.
+            if (_trading is null)
+                return "";
+
             try
             {
                 var input = PreparedInput();

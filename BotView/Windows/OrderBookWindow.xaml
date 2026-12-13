@@ -28,33 +28,44 @@
             <Button Grid.Column="1" Content="Center" Command="{Binding CenterCommand}" VerticalAlignment="Center" ToolTip="Center on market"/>
         </Grid>
         <Expander x:Name="DepthSettings" Grid.Row="1" Header="Depth display settings" Foreground="#94A3B8" Margin="0,0,0,4" MaxHeight="150">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="4,4,0,2">
-                    <WrapPanel Margin="0,0,0,4">
-                        <TextBlock Text="{Binding StepText}" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11"/>
-                        <ComboBox Width="65" ItemsSource="{Binding Multipliers}" SelectedItem="{Binding Multiplier}" ToolTip="Exchange price step multiplier">
-                            <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding StringFormat=×{0}}"/></DataTemplate></ComboBox.ItemTemplate>
-                        </ComboBox>
-                    </WrapPanel>
-                    <TextBlock Text="{Binding MaxVolumeHeader}" FontSize="11" Margin="0,0,0,3"/>
-                    <WrapPanel>
-                        <ComboBox x:Name="VolumeCurrencySelector" Width="140" ItemsSource="{Binding VolumeCurrencyOptions}"
-                                  SelectedValuePath="Currency" DisplayMemberPath="Label" SelectedValue="{Binding VolumeCurrency}"
-                                  ToolTip="Currency used for volume bars and the fill threshold" Margin="0,0,6,0"/>
-                        <TextBox x:Name="MaxVolumeInput" Width="100" Text="{Binding MaxVolumeText, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="Volume for a full-width bar. Blank means automatic scaling.">
-                            <TextBox.Style>
-                                <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasVolumeScaleError}" Value="True"><Setter Property="BorderBrush" Value="#F87171"/></DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBox.Style>
-                        </TextBox>
-                    </WrapPanel>
-                    <TextBlock Text="{Binding VolumeScaleHint}" Style="{StaticResource OptionalText}" Margin="0,3,0,0"/>
-                </StackPanel>
-            </ScrollViewer>
+            <StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="4,4,0,2">
+                        <WrapPanel Margin="0,0,0,4">
+                            <TextBlock Text="{Binding StepText}" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11"/>
+                            <ComboBox Width="65" ItemsSource="{Binding Multipliers}" SelectedItem="{Binding Multiplier}" ToolTip="Exchange price step multiplier">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StringFormat=×{0}}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding MaxVolumeHeader}" FontSize="11" Margin="0,0,0,3"/>
+                        <WrapPanel>
+                            <ComboBox x:Name="VolumeCurrencySelector" Width="140" ItemsSource="{Binding VolumeCurrencyOptions}"
+                                      SelectedValuePath="Currency" DisplayMemberPath="Label" SelectedValue="{Binding VolumeCurrency}"
+                                      ToolTip="Currency used for volume bars and the fill threshold" Margin="0,0,6,0"/>
+                            <TextBox x:Name="MaxVolumeInput" Width="100" Text="{Binding MaxVolumeText, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Volume for a full-width bar. Blank means automatic scaling.">
+                                <TextBox.Style>
+                                    <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasVolumeScaleError}" Value="True">
+                                                <Setter Property="BorderBrush" Value="#F87171"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBox.Style>
+                            </TextBox>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding VolumeScaleHint}" Style="{StaticResource OptionalText}" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </ScrollViewer>
+                <WrapPanel>
+                    <Button x:Name="CommandSettingsButton" Content="Настройки (F4)" Margin="0,0,4,4"/>
+                </WrapPanel>
+            </StackPanel>
         </Expander>
         <Grid Grid.Row="2" Background="#182235" Height="24">
             <Grid.ColumnDefinitions><ColumnDefinition Width="34*"/><ColumnDefinition Width="34*"/><ColumnDefinition Width="32*"/></Grid.ColumnDefinitions>
@@ -69,9 +80,6 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <ScrollViewer x:Name="TradeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
-                    <WrapPanel>
-                        <Button x:Name="CommandSettingsButton" Content="Настройки (F4)" Margin="0,0,4,4"/>
-                    </WrapPanel>
                     <TextBlock x:Name="WorkingVolumeUnits" Foreground="#94A3B8" FontSize="11"/>
                     <WrapPanel x:Name="WorkingVolumes"/>
                     <TextBlock x:Name="CommandStatus" Foreground="#FBBF24" TextWrapping="Wrap" MaxHeight="78" FontSize="10" Margin="0,2,0,6"/>

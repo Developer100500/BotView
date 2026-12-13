@@ -13,7 +13,10 @@
             "args": [],
             "cwd": "${workspaceFolder}/BotView",
             "console": "internalConsole",
-            "stopAtEntry": false
+            "stopAtEntry": false,
+            "logging": {
+                "exceptions": true,
+            }
         },
         {
             "name": ".NET Core Attach",
