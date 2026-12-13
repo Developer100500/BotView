@@ -40,7 +40,8 @@ public sealed class CryptoTradingService : TradingServiceBase
             ValidateInstrument(key);
             var positions = await Exchange.FetchPositions(new List<string> { key.SecurityId }, CreateParameters()).ConfigureAwait(false);
 
-            return positions.Select(position => Position(position, key)).ToArray();
+            return positions.Where(position => position.symbol == key.SecurityId)
+                .Select(position => Position(position, key)).ToArray();
         }, ct);
     }
 

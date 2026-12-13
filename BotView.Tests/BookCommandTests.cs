@@ -18,13 +18,43 @@ public sealed class BookCommandTests : IDisposable
     /// <summary>Creates an isolated preference store without accessing the user's LocalAppData.</summary>
     private BookCommandSettingsStore Store() => new(Path.Combine(_directory, "commands.json"));
 
+    /// <summary>Ensures v1 settings are backed up and custom keys survive without taking reserved commands.</summary>
+    [Fact]
+    public void MigrationPreservesSlotsAndCompatibleBindings()
+    {
+        var store = Store();
+        store.Put("one", Future, new InstrumentCommandSettings { Quantities = [1, null, 3, 4, 5] });
+        var legacy = store.Load() with
+        {
+            Version = 1,
+            Bindings = store.Load().Bindings.Where(b => b.Command < BookCommand.Center).Select(b => b.Command switch
+            {
+                BookCommand.MarketData => b with { Key = Key.P, Enabled = true },
+                BookCommand.Level => b with { Key = Key.L, Enabled = true },
+                BookCommand.BestBuy => b with { Key = Key.F12 },
+                _ => b
+            }).ToArray()
+        };
+        var file = Path.Combine(_directory, "commands.json");
+        var json = System.Text.Json.JsonSerializer.Serialize(legacy);
+        File.WriteAllText(file, json);
+        var migrated = store.Load();
+
+        Assert.Equal(2, migrated.Version);
+        Assert.Equal(json, File.ReadAllText(file + ".v1.bak"));
+        Assert.Equal(5, store.Get("one", Future).Quantities[4]);
+        Assert.Equal(BookCommand.TakeProfit, migrated.Bindings.Single(b => b.Key == Key.P).Command);
+        Assert.Equal(BookCommand.StopLoss, migrated.Bindings.Single(b => b.Key == Key.L).Command);
+        Assert.Equal(BookCommand.BestBuy, migrated.Bindings.Single(b => b.Key == Key.F12).Command);
+    }
+
     /// <summary>The complete registry has unique defaults and explicitly disabled reversal/unassigned actions.</summary>
     [Fact]
     public void RegistryAndDefaultsAreComplete()
     {
         Assert.Equal(Enum.GetValues<BookCommand>().Length, BookCommandCatalog.All.Count);
         var defaults = BookCommandCatalog.Defaults();
-        BookCommandSettingsStore.Validate(new BookCommandDocument(1, defaults, []));
+        BookCommandSettingsStore.Validate(new BookCommandDocument(2, defaults, []));
 
         Assert.False(defaults.Single(b => b.Command == BookCommand.ReversePosition).Enabled);
         Assert.All(defaults.Where(b => b.Key == Key.None), b => Assert.False(b.Enabled));
@@ -47,7 +77,7 @@ public sealed class BookCommandTests : IDisposable
             }).ToArray();
             var index = Array.FindIndex(bindings, b => b.Command == definition.Id);
             bindings[index] = bindings[index] with { Key = definition.Key == Key.None ? Key.F12 : definition.Key, Enabled = true };
-            store.Save(new(1, bindings, []));
+            store.Save(new(2, bindings, []));
             var handler = new RecordingHandler();
             var profile = Guid.NewGuid();
             var controller = new BookCommandController("quik:one", Future, store, handler, () => (profile, "account-one"));
@@ -106,6 +136,8 @@ public sealed class BookCommandTests : IDisposable
         controller.KeyDown(Key.G);
         controller.Click(99, MouseButton.Left);
         controller.KeyDown(Key.Escape);
+        Assert.Equal(BookCommand.Flatten, Assert.Single(handler.Calls).Command);
+        handler.Calls.Clear();
 
         Assert.False(controller.Click(101, MouseButton.Left));
         controller.KeyDown(Key.T);
@@ -116,7 +148,7 @@ public sealed class BookCommandTests : IDisposable
         controller.KeyDown(Key.L);
         controller.KeyUp(Key.H);
 
-        Assert.NotNull(controller.ActiveMode);
+        Assert.Null(controller.ActiveMode);
         controller.KeyDown(Key.Q);
 
         Assert.Null(controller.ActiveMode);
@@ -131,7 +163,8 @@ public sealed class BookCommandTests : IDisposable
         store.Put("one", Future, new() { Quantities = [1, 2, 3, 4, 5], Budgets = [10, 20, 30, 40, 50] });
         var controller = new BookCommandController("one", Future, store, new StubCommandInvocationHandler());
         controller.KeyDown(Key.D3);
-        controller.KeyDown(Key.M);
+        store.Put("one", Future, controller.Settings with { Monetary = true });
+        controller.Reload();
         controller.KeyDown(Key.T);
 
         Assert.Equal(30, controller.LastResult!.Invocation.Volume);
@@ -204,7 +237,7 @@ public sealed class BookCommandTests : IDisposable
         var export = Path.Combine(_directory, "export.json");
         store.Export(export);
         var previous = File.ReadAllText(Path.Combine(_directory, "commands.json"));
-        File.WriteAllText(export, previous.Replace("\"Version\": 1", "\"Version\": 999"));
+        File.WriteAllText(export, previous.Replace("\"Version\": 2", "\"Version\": 999"));
 
         Assert.Throws<InvalidDataException>(() => store.Import(export));
         Assert.Equal(previous, File.ReadAllText(Path.Combine(_directory, "commands.json")));

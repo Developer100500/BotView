@@ -156,7 +156,7 @@
                             <Button Style="{StaticResource ToolbarButtonStyle}"
                                     PreviewMouseRightButtonDown="Pair_PreviewMouseRightButtonDown"
                                     HorizontalContentAlignment="Stretch" Padding="8,10" Margin="0,0,0,5"
-                                    ToolTip="Open chart"
+                                    PreviewMouseLeftButtonDown="MoverPressed" ToolTip="Ctrl + ЛКМ — график и стакан"
                                     Command="{Binding DataContext.SelectSearchResultCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                     CommandParameter="{Binding Symbol}">
                                 <Grid>
@@ -261,7 +261,14 @@
                 </Grid>
                 <StackPanel Grid.Column="4" Orientation="Horizontal"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom">
-                <Button Content="Горячие клавиши" Click="OpenHotkeys" Margin="0,0,6,5" Padding="10,4"/>
+                <Menu Background="Transparent" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,6,5">
+                    <MenuItem Header="Настройки" Padding="10,4">
+                        <MenuItem Header="Горячие клавиши" Click="OpenHotkeys"/>
+                        <MenuItem Header="Торговля">
+                            <MenuItem Header="Трейлинг" Click="OpenTrailing"/>
+                        </MenuItem>
+                    </MenuItem>
+                </Menu>
                 <Button Content="Trading accounts" Click="OpenTradingAccounts"
                         VerticalAlignment="Bottom" Margin="0,0,0,5"
                         FontSize="14" Padding="10,4"/>
@@ -446,7 +453,11 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <TabControl Grid.RowSpan="3" Background="Transparent" BorderThickness="0"
+                    <ComboBox x:Name="MarketChoice" SelectedIndex="0" SelectionChanged="MarketChanged" Margin="0,0,0,8">
+                        <ComboBoxItem Content="Спот"/>
+                        <ComboBoxItem Content="USDT-фьючерсы"/>
+                    </ComboBox>
+                    <TabControl x:Name="MarketTabs" Grid.Row="2" Background="Transparent" BorderThickness="0"
                                 ItemContainerStyle="{StaticResource MarketTabStyle}" Padding="0">
                         <TabItem Header="Favorites">
                             <StackPanel Orientation="Vertical">
@@ -469,7 +480,7 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
                                         </TextBlock.Style>
                                     </TextBlock>
                                     <ListBox Name="lstTradingPairs" ItemsSource="{Binding favTradingPairs}"
-                                            SelectedValuePath="Symbol" SelectedValue="{Binding SelectedSymbol, Mode=TwoWay}"
+                                            SelectedValuePath="Symbol" SelectedValue="{Binding SelectedSymbol, Mode=OneWay}"
                                             Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextPrimaryBrush}"
                                             AllowDrop="True"
                                             PreviewMouseLeftButtonDown="lstTradingPairs_PreviewMouseLeftButtonDown"
@@ -513,7 +524,7 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
                             </StackPanel>
                             
                         </TabItem>
-                        <TabItem Header="Losers">
+                        <TabItem x:Name="Losers" Header="Losers">
                             <DockPanel LastChildFill="True">
                                 <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                                     <TextBlock Text="{Binding MarketMovers.StatusText}" ToolTip="{Binding MarketMovers.StatusText}"
@@ -525,7 +536,7 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
                                                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                             </DockPanel>
                         </TabItem>
-                        <TabItem Header="Gainers">
+                        <TabItem x:Name="Gainers" Header="Gainers">
                             <DockPanel LastChildFill="True">
                                 <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                                     <TextBlock Text="{Binding MarketMovers.StatusText}" ToolTip="{Binding MarketMovers.StatusText}"
@@ -568,7 +579,7 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
                     <TextBlock Text="{Binding CatalogErrorText}" Foreground="#FBBF24" TextWrapping="Wrap"/>
                 </StackPanel>
                 <DataGrid Grid.Row="2" ItemsSource="{Binding CatalogRows}" AutoGenerateColumns="False" IsReadOnly="True"
-                          PreviewMouseRightButtonDown="CatalogContextMenu"
+                          PreviewMouseLeftButtonDown="CatalogPressed" PreviewMouseRightButtonDown="CatalogContextMenu"
                           CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="True"
                           EnableRowVirtualization="True" EnableColumnVirtualization="True"
                           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -602,7 +613,7 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
                 </DataGrid>
                 <DockPanel Grid.Row="3" Margin="0,10,0,0">
                     <TextBlock Text="{Binding CatalogCountText}" Foreground="{StaticResource TextPrimaryBrush}"/>
-                    <TextBlock Text="ПКМ → Стакан · QUIK только чтение · новые команды: stubs"
+                    <TextBlock Text="Ctrl + ЛКМ → Стакан · QUIK только чтение"
                                Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right"/>
                 </DockPanel>
             </Grid>
@@ -611,9 +622,9 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
         <Border Grid.Row="3" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
                 BorderThickness="0,1,0,0" Padding="14,7">
             <DockPanel>
-                <TextBlock Text="●  LIVE" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="SemiBold"
+                <TextBlock Text="{Binding ChartRoute}" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="SemiBold"
                            Visibility="{Binding IsChartMode, Converter={StaticResource BoolToVis}}"/>
-                <TextBlock Text="INSTRUMENT CATALOG" Foreground="{StaticResource TextMutedBrush}" FontSize="11"
+                <TextBlock x:Name="QuikStatus" Text="Свечи QUIK пока недоступны" Foreground="{StaticResource TextMutedBrush}" FontSize="11"
                            Visibility="{Binding IsInstrumentCatalogMode, Converter={StaticResource BoolToVis}}"/>
                 <TextBlock Text="{Binding RenderTimeText}" Foreground="{StaticResource TextMutedBrush}"
                            Visibility="{Binding IsChartMode, Converter={StaticResource BoolToVis}}"

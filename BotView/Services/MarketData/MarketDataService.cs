@@ -147,7 +147,7 @@ public sealed class MarketDataService : IMarketDataService
             {
 
                 var fetched = await _exchangeService.GetCandlesAsync(
-                    key.Exchange,
+                    key.Connection,
                     key.Symbol,
                     key.Timeframe,
                     DateTimeOffset.FromUnixTimeMilliseconds(oldestTimestamp.Value),
@@ -281,7 +281,7 @@ public sealed class MarketDataService : IMarketDataService
                 return;
 
             _store.Clear(key);
-            _exchangeService.EvictCandlestickData(key.Exchange, key.Symbol, key.Timeframe);
+            _exchangeService.EvictCandlestickData(key.Connection, key.Symbol, key.Timeframe);
         }
     }
 
@@ -293,7 +293,7 @@ public sealed class MarketDataService : IMarketDataService
             try
             {
                 await foreach (var update in _exchangeService.WatchCandlesAsync(
-                    key.Exchange, key.Symbol, key.Timeframe, ct).WithCancellation(ct).ConfigureAwait(false))
+                    key.Connection, key.Symbol, key.Timeframe, ct).WithCancellation(ct).ConfigureAwait(false))
                 {
                     var notifications = new List<(bool Closed, Candle Candle)>();
                     var gate = GetOrCreateKeyLock(key);
@@ -341,6 +341,7 @@ public sealed class MarketDataService : IMarketDataService
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (NotSupportedException) { break; }
             catch (Exception ex)
             {
                 Debug.WriteLine($"Market stream error for {key.Symbol}: {ex.Message}");
@@ -374,7 +375,7 @@ public sealed class MarketDataService : IMarketDataService
 
         ct.ThrowIfCancellationRequested();
         var initial = await _exchangeService.GetCandlestickDataAsync(
-            key.Exchange,
+            key.Connection,
             key.Symbol,
             key.Timeframe,
             initialHistory,
@@ -398,7 +399,7 @@ public sealed class MarketDataService : IMarketDataService
         if (snapshot.Count == 0)
             return;
 
-        var recent = await _exchangeService.GetCandlesAsync(key.Exchange, key.Symbol, key.Timeframe,
+        var recent = await _exchangeService.GetCandlesAsync(key.Connection, key.Symbol, key.Timeframe,
             null, 3, ct).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
@@ -423,7 +424,7 @@ public sealed class MarketDataService : IMarketDataService
 
         while (before > knownTimestamp)
         {
-            var candles = await _exchangeService.GetCandlesAsync(key.Exchange, key.Symbol, key.Timeframe,
+            var candles = await _exchangeService.GetCandlesAsync(key.Connection, key.Symbol, key.Timeframe,
                 DateTimeOffset.FromUnixTimeMilliseconds(before), CandleSeries.CandleChunkSize, ct).ConfigureAwait(false);
 
             ct.ThrowIfCancellationRequested();

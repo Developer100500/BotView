@@ -8,6 +8,7 @@ namespace BotView.Services.Integrations.Ccxt;
 /// <summary>All CCXT candle transport, native paging and symbol mapping stays in this adapter.</summary>
 public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversProvider
 {
+    private readonly bool _futures;
     private readonly Lazy<ccxt.Exchange> _client;
     private readonly TimeSpan _pollInterval;
     private readonly SemaphoreSlim _instrumentGate = new(1, 1);
@@ -19,7 +20,8 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
         MarketCatalog.Exchanges.Where(d => d.ProviderId == "ccxt")
             .Select(d => (IMarketDataProvider)new CcxtMarketDataProvider(d, pollInterval));
 
-    public CcxtMarketDataProvider(ExchangeDefinition definition, TimeSpan? pollInterval = null)
+    public CcxtMarketDataProvider(ExchangeDefinition definition, TimeSpan? pollInterval = null,
+        TradingEnvironment environment = TradingEnvironment.Production, TradingMarket market = TradingMarket.CryptoSpot)
     {
         Definition = definition;
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
@@ -27,7 +29,38 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
         if (_pollInterval <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(pollInterval));
 
-        _client = new Lazy<ccxt.Exchange>(() => CreateClient(definition.Id));
+        _futures = market == TradingMarket.UsdtFutures;
+
+        if (market is not (TradingMarket.UsdtFutures or TradingMarket.CryptoSpot) ||
+            !Enum.IsDefined(environment) || ((_futures || environment != TradingEnvironment.Production)
+                && definition.Id is not ("binance" or "bybit")))
+            throw new NotSupportedException("Unsupported candle route.");
+
+        _client = new Lazy<ccxt.Exchange>(() =>
+        {
+            var settings = ProOrderBookClient.CreateSettings();
+
+            if (_futures)
+            {
+                var options = (Dictionary<string, object>)settings["options"];
+                options["defaultType"] = definition.Id == "binance" ? "future" : "swap";
+                options["defaultSubType"] = "linear";
+                options["fetchMarkets"] = new Dictionary<string, object> { ["types"] = new List<object> { "linear" } };
+            }
+
+            var client = definition.Id switch
+            {
+                "binance" when _futures => new ccxt.binanceusdm(settings),
+                "binance" => new ccxt.binance(settings),
+                "bybit" => new ccxt.bybit(settings),
+                _ => CreateClient(definition.Id)
+            };
+
+            if (environment == TradingEnvironment.Testnet)
+                client.setSandboxMode(true);
+
+            return client;
+        });
     }
 
     internal static ccxt.Exchange CreateClient(string id) => id.ToLowerInvariant() switch
@@ -39,7 +72,7 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
         _ => throw new NotSupportedException($"No CCXT adapter is registered for '{id}'.")
     };
 
-    /// <summary>Loads the active spot catalog, preserving native quantity, price precision and limits.</summary>
+    /// <summary>Loads the active market catalog, preserving native quantity, price precision and limits.</summary>
     public async Task<IReadOnlyList<TradingInstrument>> GetInstrumentsAsync(CancellationToken ct = default)
     {
         await _instrumentGate.WaitAsync(ct).ConfigureAwait(false);
@@ -52,9 +85,12 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
             var markets = await _client.Value.LoadMarkets().WaitAsync(ct).ConfigureAwait(false);
 
             ct.ThrowIfCancellationRequested();
-            _instruments = markets.Values.Where(m => m.active != false && m.spot == true &&
+            _instruments = markets.Values.Where(m => m.active != false &&
+                    (_futures ? m.contract == true && m.linear == true && m.settle == "USDT" &&
+                        (m.swap == true || m.future == true) && m.quote == "USDT" : m.spot == true) &&
                     !string.IsNullOrWhiteSpace(m.symbol))
-                .Select(m => MapInstrument(m, Definition.Name, Convert.ToInt32(_client.Value.precisionMode)))
+                .Select(m => MapInstrument(m, Definition.Id, Convert.ToInt32(_client.Value.precisionMode)))
+                .Where(i => !_futures || (i.ContractSize > 0 && i.PriceStep > 0 && i.QuantityStep > 0))
                 .DistinctBy(m => m.Symbol, StringComparer.OrdinalIgnoreCase)
                 .OrderBy(m => m.Symbol, StringComparer.OrdinalIgnoreCase).ToArray();
 
@@ -126,8 +162,8 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
             throw new ArgumentOutOfRangeException(nameof(limit));
         if (!Definition.SupportsTimeframe(timeframe))
             throw new NotSupportedException($"Unsupported timeframe '{timeframe}'.");
-        if (instrument.Venue != Definition.Name || instrument.Market != "spot" || instrument.Board != "")
-            throw new NotSupportedException("This CCXT connection provides spot candles only.");
+        if (instrument.Venue != Definition.Id || instrument.Market != (_futures ? "futures" : "spot") || instrument.Board != "")
+            throw new NotSupportedException("Instrument does not match the candle connection.");
 
         var result = new SortedDictionary<long, Candle>();
         var before = beforeExclusive?.ToUnixTimeMilliseconds();

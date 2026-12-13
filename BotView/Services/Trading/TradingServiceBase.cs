@@ -100,21 +100,76 @@ public abstract class TradingServiceBase : ITradingService
 
         var side = request.Side == OrderSide.Buy ? "buy" : "sell";
         var parameters = CreateMarketOrderParameters(request, request.Hedged);
+
+        if (Venue == "binance" && request.ReduceOnly && request.Hedged == true)
+        {
+            if ((request.Side == OrderSide.Buy) != (request.PositionSide == PositionSide.Short))
+                throw new ArgumentException("Неверное направление закрытия.");
+
+            parameters.Remove("reduceOnly");
+        }
+
+        if (request.Trigger is { } trigger)
+        {
+            if (Account.Market != TradingMarket.UsdtFutures || Account.Venue is not ("binance" or "bybit") ||
+                trigger <= 0 || PriceToPrecision(request.Instrument, trigger) != trigger)
+                throw new NotSupportedException("Недоступная цена или рынок условной заявки.");
+
+            var last = await FetchLastAsync(request.Instrument, ct).ConfigureAwait(false);
+            bool rising = (request.Side == OrderSide.Buy) != request.TakeProfit;
+
+            if (last <= 0 || (rising ? trigger <= last : trigger >= last))
+                throw new ArgumentException("Триггер уже достигнут или цена недоступна.");
+
+            if (Venue == "bybit" && !request.ReduceOnly)
+            {
+                parameters["triggerPrice"] = (double)trigger;
+                parameters["triggerDirection"] = rising ? 1 : 2;
+            }
+            else
+                parameters[request.TakeProfit ? "takeProfitPrice" : "stopLossPrice"] = (double)trigger;
+        }
+
         ct.ThrowIfCancellationRequested();
         var order = await Exchange.CreateOrder(request.Instrument.SecurityId, "market", side,
             (double)amount, null, parameters).ConfigureAwait(false);
 
-        return MapOrder(order, request.Instrument);
+        var mapped = MapOrder(order, request.Instrument);
+
+        return request.Trigger.HasValue ? mapped with
+        {
+            Reference = mapped.Reference with { Category = OrderCategory.Conditional },
+            Trigger = request.Trigger,
+            TakeProfit = request.TakeProfit,
+            PositionSide = request.PositionSide,
+            ReduceOnly = request.ReduceOnly
+        } : mapped;
     }, ct);
+
+    /// <summary>Reads last trade for instrument on this connection, observing cancellation token ct.</summary>
+    public Task<decimal> FetchLastAsync(InstrumentKey instrument, CancellationToken ct = default) =>
+        ExecuteAsync(async () =>
+        {
+            ValidateInstrument(instrument);
+            var ticker = await Exchange.FetchTicker(instrument.SecurityId, CreateParameters()).ConfigureAwait(false);
+            var last = Convert.ToDecimal(ticker.last);
+
+            return last > 0 ? last : throw new InvalidOperationException("Нет актуальной цены сделки.");
+        }, ct);
 
     /// <summary>Requests cancellation once; the exchange response is not treated as a guarantee of no fills.</summary>
     public Task<OrderSnapshot> CancelOrderAsync(OrderReference order, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
     {
         ValidateInstrument(order.Instrument);
-        var response = await Exchange.CancelOrder(order.ExchangeOrderId, order.Instrument.SecurityId, CreateParameters()).ConfigureAwait(false);
+        var parameters = CreateParameters();
 
-        return MapOrder(response, order.Instrument);
+        if (order.Category == OrderCategory.Conditional)
+            parameters["trigger"] = true;
+
+        var response = await Exchange.CancelOrder(order.ExchangeOrderId, order.Instrument.SecurityId, parameters).ConfigureAwait(false);
+
+        return MapOrder(response, order.Instrument) with { Reference = order };
     }, ct);
 
     /// <summary>Fetches one order by its exchange identity.</summary>
@@ -136,7 +191,22 @@ public abstract class TradingServiceBase : ITradingService
             parameters["paginate"] = true;
             var orders = await Exchange.FetchOpenOrders(key.SecurityId, null, null, parameters).ConfigureAwait(false);
 
-            return orders.Select(order => MapOrder(order, key)).ToArray();
+            var result = orders.Where(order => order.symbol == key.SecurityId)
+                .Select(order => MapOrder(order, key)).ToList();
+
+            if (Account.Market == TradingMarket.UsdtFutures && Account.Venue == "binance")
+            {
+                parameters["trigger"] = true;
+                var stops = await Exchange.FetchOpenOrders(key.SecurityId, null, null, parameters).ConfigureAwait(false);
+
+                foreach (var stop in stops.Where(o => o.symbol == key.SecurityId))
+                {
+                    var mapped = MapOrder(stop, key);
+                    result.Add(mapped with { Reference = mapped.Reference with { Category = OrderCategory.Conditional } });
+                }
+            }
+
+            return result.DistinctBy(o => o.Reference).ToArray();
         }, ct);
 
     /// <summary>Fetches the latest executions for display, preserving provider execution IDs and fees.</summary>

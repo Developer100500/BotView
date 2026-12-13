@@ -7,6 +7,15 @@ namespace BotView.Services.Integrations.Quik;
 /// <summary>Read-only instrument catalog from one running QUIK terminal.</summary>
 public sealed class QuikInstrumentProvider : IInstrumentProvider
 {
+    /// <summary>Rejects history for instrument, timeframe, boundary, limit and cancellation token ct.</summary>
+    public Task<Candle[]> GetCandlesAsync(InstrumentKey instrument, string timeframe,
+        DateTimeOffset? beforeExclusive, int limit, CancellationToken ct = default) =>
+        throw new NotSupportedException("Свечи QUIK пока недоступны");
+
+    /// <summary>Rejects streaming for instrument, timeframe and cancellation token ct without retrying.</summary>
+    public IAsyncEnumerable<CandleUpdate> WatchCandlesAsync(InstrumentKey instrument, string timeframe,
+        CancellationToken ct = default) => throw new NotSupportedException("Свечи QUIK пока недоступны");
+
     private static readonly (string Class, string Market)[] Markets =
         [("TQBR", "shares"), ("TQOB", "bonds"), ("SPBFUT", "futures")];
     private readonly Func<IQuikCatalogClient> _clientFactory;

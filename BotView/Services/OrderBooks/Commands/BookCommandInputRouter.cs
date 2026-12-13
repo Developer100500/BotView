@@ -13,7 +13,7 @@ public sealed class BookCommandInputRouter : IDisposable
 {
     private readonly Dictionary<OrderBookLadderControl, BookCommandController> _books = [];
     private readonly InputManager _input = InputManager.Current;
-    private readonly HashSet<Key> _handledKeys = [];
+    private readonly Dictionary<Key, BookCommandController> _handledKeys = [];
 
     /// <summary>Installs one application-wide preprocessing handler.</summary>
     public BookCommandInputRouter() => _input.PreProcessInput += OnInput;
@@ -25,7 +25,13 @@ public sealed class BookCommandInputRouter : IDisposable
     public void Unregister(OrderBookLadderControl ladder)
     {
         if (_books.Remove(ladder, out var controller))
+        {
+            controller.ReleaseHeld();
             controller.Reset();
+
+            foreach (var key in _handledKeys.Where(p => p.Value == controller).Select(p => p.Key).ToArray())
+                _handledKeys.Remove(key);
+        }
     }
 
     /// <summary>Gates text/menu/dialog input before consuming keyboard or pointer gestures.</summary>
@@ -40,16 +46,18 @@ public sealed class BookCommandInputRouter : IDisposable
         {
             var physical = release.Key == Key.System ? release.SystemKey : release.Key;
 
-            foreach (var controller in _books.Values) controller.KeyUp(physical);
-
-            release.Handled |= _handledKeys.Remove(physical);
+            if (_handledKeys.Remove(physical, out var owner))
+            {
+                owner.KeyUp(physical);
+                release.Handled = true;
+            }
 
             return;
         }
 
         var activeWindow = Application.Current?.Windows.OfType<Window>().SingleOrDefault(w => w.IsActive);
 
-        if (activeWindow is not MainWindow && activeWindow is not OrderBookWindow ||
+        if (activeWindow is not OrderBookWindow book || !book.IsEnabled ||
             activeWindow.OwnedWindows.OfType<Window>().Any(w => w.IsVisible && w.IsActive) ||
             IsEditing(Keyboard.FocusedElement as DependencyObject))
         {
@@ -61,7 +69,7 @@ public sealed class BookCommandInputRouter : IDisposable
         var ladder = Ancestor<OrderBookLadderControl>(Mouse.DirectlyOver as DependencyObject);
 
         if (ladder is null || !_books.TryGetValue(ladder, out var target) ||
-            Window.GetWindow(ladder) is not BotView.Windows.OrderBookWindow ||
+            Window.GetWindow(ladder) != book ||
             Ancestor<MenuBase>(Mouse.DirectlyOver as DependencyObject) is not null ||
             Ancestor<MenuBase>(Keyboard.FocusedElement as DependencyObject) is not null)
         {
@@ -78,14 +86,28 @@ public sealed class BookCommandInputRouter : IDisposable
             {
                 var physical = key.Key == Key.System ? key.SystemKey : key.Key;
 
-                if (target.KeyDown(physical, key.IsRepeat))
+                if (key.IsRepeat && _handledKeys.ContainsKey(physical))
                 {
                     key.Handled = true;
-                    _handledKeys.Add(physical);
+                    return;
+                }
+
+                if (target.KeyDown(physical, key.IsRepeat, ladder.PriceAt(Mouse.GetPosition(ladder))))
+                {
+                    key.Handled = true;
+                    _handledKeys[physical] = target;
                 }
             }
             else if (input is MouseButtonEventArgs click && click.RoutedEvent == Mouse.PreviewMouseDownEvent)
+            {
+                if (!book.AcceptPointer)
+                {
+                    click.Handled = true;
+                    return;
+                }
+
                 click.Handled |= target.Click(ladder.PriceAt(click.GetPosition(ladder)), click.ChangedButton, click.ClickCount);
+            }
             else if (input is MouseWheelEventArgs wheel && wheel.RoutedEvent == Mouse.PreviewMouseWheelEvent)
                 wheel.Handled |= target.Wheel(wheel.Delta);
         }

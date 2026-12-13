@@ -25,6 +25,18 @@ public sealed class MarketDataProviderTests
         Volume = volume
     };
 
+    /// <summary>Rejects a spot listing on a derivatives client for exchange id before any transport call.</summary>
+    [Theory]
+    [InlineData("binance")]
+    [InlineData("bybit")]
+    public async Task FuturesClientRejectsSpot(string id)
+    {
+        await using var provider = new CcxtMarketDataProvider(MarketCatalog.GetExchange(id), null,
+            TradingEnvironment.Testnet, TradingMarket.UsdtFutures);
+        await Assert.ThrowsAsync<NotSupportedException>(() => provider.GetCandlesAsync(
+            new InstrumentKey(id, "spot", "", "BTC/USDT"), "1m", null, 2, Ct));
+    }
+
     [Theory]
     [Trait("Category", "Integration")]
     [InlineData("binance")]

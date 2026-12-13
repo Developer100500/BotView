@@ -22,7 +22,7 @@ public sealed class OrderBookLayoutGrid : Grid
     /// <summary>Bounds the trade panel using the available height, preserving four rows and pinned Buy/Sell.</summary>
     protected override Size MeasureOverride(Size constraint)
     {
-        if (_tradeScroll is not null && _depthSettings is not null && double.IsFinite(constraint.Height))
+        if (_tradeScroll is not null && _tradeScroll.Parent is Grid { Visibility: Visibility.Visible } && _depthSettings is not null && double.IsFinite(constraint.Height))
         {
             _depthSettings.MaxHeight = Math.Max(24, Math.Min(150, constraint.Height * .24));
 
@@ -31,8 +31,8 @@ public sealed class OrderBookLayoutGrid : Grid
                 section.Measure(new Size(constraint.Width, double.PositiveInfinity));
             }
 
-            var available = constraint.Height - _fixedSections.Sum(s => s.DesiredSize.Height) - 24 - 4 * OrderBookLadderControl.RowHeight;
-            _tradeScroll.MaxHeight = Math.Max(60, Math.Min(constraint.Height * .52, available));
+            var available = constraint.Height - _fixedSections.Sum(s => s.DesiredSize.Height) - 24 - 88;
+            _tradeScroll.MaxHeight = Math.Max(60, Math.Min(constraint.Height * .4, available));
         }
 
         return base.MeasureOverride(constraint);

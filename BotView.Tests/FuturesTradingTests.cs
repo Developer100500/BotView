@@ -10,6 +10,17 @@ public sealed class FuturesTradingTests
     private static readonly InstrumentKey Contract = new("binance", "futures", "", "BTC/USDT:USDT");
 
     /// <summary>Verifies: futures Window Renders Contract Units At Minimum Size Without Connecting An Account.</summary>
+    /// <summary>Tests monotonic trailing for leg, prior level, last trade and expected trigger.</summary>
+    [Theory]
+    [InlineData(PositionSide.Long, 90, 105, 100)]
+    [InlineData(PositionSide.Long, 100, 103, 100)]
+    [InlineData(PositionSide.Short, 110, 97, 102)]
+    [InlineData(PositionSide.Short, 102, 99, 102)]
+    public void TrailingNeverLoosens(PositionSide leg, decimal prior, decimal last, decimal expected)
+    {
+        Assert.Equal(expected, TradingAccountSession.Trail(leg, prior, last, 5));
+    }
+
     [Fact]
     public void FuturesWindowRendersContractUnitsAtMinimumSizeWithoutConnectingAnAccount()
     {
@@ -41,6 +52,10 @@ public sealed class FuturesTradingTests
                 Assert.Contains("contracts", viewModel.QuantityHeader);
                 Assert.Contains("USDT", viewModel.QuoteHeader);
                 Assert.False(viewModel.CanTrade);
+                var toggle = (System.Windows.Controls.Primitives.ToggleButton)window.FindName("FormToggle");
+                Assert.False(toggle.IsChecked);
+                toggle.IsChecked = true;
+                content.UpdateLayout();
                 Assert.True(((System.Windows.FrameworkElement)window.FindName("PriceInput")).ActualWidth > 80);
                 var actions = (System.Windows.FrameworkElement)window.FindName("TradeActions");
 

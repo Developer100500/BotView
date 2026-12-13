@@ -9,6 +9,15 @@ namespace BotView.Tests;
 
 public sealed class QuikReadOnlyTests
 {
+    /// <summary>Checks unsupported history and stream without connecting a terminal.</summary>
+    [Fact]
+    public async Task CandleRequestsReportUnsupported()
+    {
+        await using var catalog = new QuikInstrumentProvider();
+        await Assert.ThrowsAsync<NotSupportedException>(() => catalog.GetCandlesAsync(Share, "1m", null, 2, Ct));
+        Assert.Throws<NotSupportedException>(() => catalog.WatchCandlesAsync(Future, "1m", Ct));
+    }
+
     private static readonly InstrumentKey Future = new("MOEX", "futures", "SPBFUT", "SAME");
     private static readonly InstrumentKey Share = new("MOEX", "shares", "TQBR", "SAME");
     private static readonly TradingAccountProfile Profile = new(Guid.NewGuid(), "QUIK account", "quik",

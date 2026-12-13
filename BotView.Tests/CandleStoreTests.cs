@@ -6,6 +6,21 @@ namespace BotView.Tests
 {
     public class CandleStoreTests
     {
+        /// <summary>Verifies separate stores for production, sandbox, spot, dated and perpetual routes.</summary>
+        [Fact]
+        public void ContractAndNetworkSeparateSeries()
+        {
+            var store = new CandleStore();
+            var spot = CreateKey("BTC/USDT");
+            var future = spot with { Market = TradingMarket.UsdtFutures, Symbol = "BTC/USDT:USDT" };
+            var keys = new[] { spot, future, future with { Symbol = "BTC/USDT:USDT-271231" },
+                future with { Environment = TradingEnvironment.Testnet }, spot with { Environment = TradingEnvironment.Testnet } };
+
+            Assert.Equal(5, keys.Select(store.GetSeries).Distinct().Count());
+            Assert.Equal(4, keys.Select(k => k.Connection).Distinct().Count());
+            Assert.Same(store.GetSeries(future), store.GetSeries(future));
+        }
+
         /// <summary> Добавляет новые свечи справа и обновляет метаданные серии. </summary>
         [Fact]
         public void AppendClosed_WithStrictlyNewCandles_AddsAllCandles()

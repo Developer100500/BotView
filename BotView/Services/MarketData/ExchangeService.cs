@@ -1,3 +1,4 @@
+using BotView.Services.Integrations.Ccxt;
 using System.Diagnostics;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
@@ -11,6 +12,7 @@ namespace BotView.Services.MarketData;
 public sealed class ExchangeService : IExchangeService
 {
     private readonly Dictionary<string, IInstrumentProvider> _providers;
+    private readonly Dictionary<string, IInstrumentProvider> _routes = new(StringComparer.OrdinalIgnoreCase);
     private readonly IExchangeLogger? _logger;
     private readonly ExchangePerformanceMetrics _performanceMetrics = new();
     private readonly Dictionary<InitialCacheKey, (Candle[] Candles, DateTime At)> _cache = new();
@@ -20,7 +22,8 @@ public sealed class ExchangeService : IExchangeService
     private readonly TimeSpan _baseRetryDelay;
     private int _disposed;
 
-    private readonly record struct InitialCacheKey(string Exchange, string Symbol, string Timeframe, int Limit);
+    private readonly record struct InitialCacheKey(string Exchange, string Symbol, string Timeframe, int Limit,
+        InstrumentKey Instrument);
 
     public ExchangeService(IEnumerable<IInstrumentProvider> providers, IExchangeLogger? logger = null,
         int cacheExpirationMinutes = 5, int maxRetryAttempts = 3, int baseRetryDelaySeconds = 1)
@@ -32,6 +35,19 @@ public sealed class ExchangeService : IExchangeService
 
         ArgumentNullException.ThrowIfNull(providers);
         _providers = providers.ToDictionary(p => p.Definition.Id, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var source in _providers.Values.OfType<CcxtMarketDataProvider>()
+                     .Where(p => p.Definition.Id is "binance" or "bybit"))
+        {
+            foreach (var environment in new[] { TradingEnvironment.Production, TradingEnvironment.Testnet })
+            foreach (var market in new[] { TradingMarket.CryptoSpot, TradingMarket.UsdtFutures })
+            {
+                var route = new CandleCacheKey(source.Definition.Id, "", "", environment, market);
+
+                if (route.Connection != route.Exchange)
+                    _routes.Add(route.Connection, new CcxtMarketDataProvider(source.Definition, null, environment, market));
+            }
+        }
 
         if (_providers.Count == 0)
             throw new ArgumentException("Register at least one provider.", nameof(providers));
@@ -55,7 +71,7 @@ public sealed class ExchangeService : IExchangeService
         if (string.IsNullOrWhiteSpace(exchange))
             throw new ArgumentException("Exchange cannot be empty.", nameof(exchange));
 
-        if (_providers.TryGetValue(exchange, out var provider))
+        if (_providers.TryGetValue(exchange, out var provider) || _routes.TryGetValue(exchange, out provider))
             return provider;
 
         throw new NotSupportedException($"Exchange '{exchange}' is not supported.");
@@ -130,7 +146,9 @@ public sealed class ExchangeService : IExchangeService
         var provider = ValidateRequest(exchange, symbol, timeframe, limit);
         ct.ThrowIfCancellationRequested();
 
-        var key = new InitialCacheKey(provider.Definition.Id, symbol, timeframe, limit);
+        var listing = await ExecuteAsync(exchange, "ResolveInstrument",
+            () => ResolveAsync(provider, symbol, ct), ct).ConfigureAwait(false);
+        var key = new InitialCacheKey(exchange, symbol, timeframe, limit, listing);
         (Candle[] Candles, DateTime At) cached = default;
 
         lock (_cacheSync)
@@ -149,7 +167,7 @@ public sealed class ExchangeService : IExchangeService
 
         try
         {
-            var candles = await GetCandlesAsync(exchange, symbol, timeframe, null, limit, ct).ConfigureAwait(false);
+            var candles = await ReadHistoryAsync(provider, listing, timeframe, null, limit, ct).ConfigureAwait(false);
 
             lock (_cacheSync)
                 _cache[key] = (candles, DateTime.UtcNow);
@@ -164,14 +182,23 @@ public sealed class ExchangeService : IExchangeService
         }
     }
 
-    public Task<Candle[]> GetCandlesAsync(string exchange, string symbol, string timeframe,
+    public async Task<Candle[]> GetCandlesAsync(string exchange, string symbol, string timeframe,
         DateTimeOffset? beforeExclusive, int limit, CancellationToken ct = default)
     {
         var provider = ValidateRequest(exchange, symbol, timeframe, limit);
 
+        var instrument = await ExecuteAsync(exchange, "ResolveInstrument",
+            () => ResolveAsync(provider, symbol, ct), ct).ConfigureAwait(false);
+
+        return await ReadHistoryAsync(provider, instrument, timeframe, beforeExclusive, limit, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads up to limit bars from provider for instrument and timeframe before beforeExclusive, observing ct.</summary>
+    private Task<Candle[]> ReadHistoryAsync(IMarketDataProvider provider, InstrumentKey instrument, string timeframe,
+        DateTimeOffset? beforeExclusive, int limit, CancellationToken ct)
+    {
         return ExecuteAsync(provider.Definition.Id, "GetCandles", async () =>
         {
-            var instrument = await ResolveAsync(provider, symbol, ct).ConfigureAwait(false);
             var candles = await provider
                 .GetCandlesAsync(instrument, timeframe, beforeExclusive, limit, ct)
                 .ConfigureAwait(false);
@@ -369,7 +396,7 @@ public sealed class ExchangeService : IExchangeService
             return;
 
         ClearCache();
-        await Task.WhenAll(_providers.Values.Select(p => p.DisposeAsync().AsTask())).ConfigureAwait(false);
+        await Task.WhenAll(_providers.Values.Concat(_routes.Values).Select(p => p.DisposeAsync().AsTask())).ConfigureAwait(false);
     }
 
     public void LogDetailedPerformanceMetrics()

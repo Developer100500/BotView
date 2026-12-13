@@ -12,6 +12,8 @@ public sealed partial class OrderBookViewModel
 
     /// <summary>True while an order or leverage request is awaiting the exchange, blocking edits and a second submit.</summary>
     private bool _tradeBusy;
+    private TaskCompletionSource? _pendingSubmission;
+    private bool _exitQueued;
     private bool _bindingAccount;
     private string? _accountBindingError;
     private bool _postOnly;
@@ -23,6 +25,9 @@ public sealed partial class OrderBookViewModel
 
     public TradingEnvironment Environment { get; private set; }
 
+    public string MarketLabel => IsQuik ? TradingInstrument.Board : IsFutures ? "USDT" : "Spot";
+    internal IReadOnlyList<OrderSnapshot> OwnOrders => _ownOrders;
+
     public string EnvironmentText
     {
         get
@@ -30,7 +35,7 @@ public sealed partial class OrderBookViewModel
             if (IsQuik)
                 return "QUIK · read-only";
 
-            return Environment == TradingEnvironment.Testnet ? "Testnet" : "MAINNET · live trading";
+            return Environment == TradingEnvironment.Testnet ? "Testnet" : "MAINNET";
         }
     }
 
@@ -147,7 +152,7 @@ public sealed partial class OrderBookViewModel
 
     public bool CanSelectMouseTrading => !IsQuik && !_disposed && IsLimitOrder && !_tradeBusy;
 
-    /// <summary>Keeps the explicit mouse-trading choice across account changes, but never enables it for Market.</summary>
+    /// <summary>Arms quick entry only for the current book and account.</summary>
     public bool MouseTrading
     {
         get => _mouseTrading;
@@ -158,7 +163,17 @@ public sealed partial class OrderBookViewModel
                 return;
             }
 
+            if (!value)
+            {
+                ReleaseHold();
+                _trading?.DisarmAutomatic(TradingInstrument);
+            }
+
             _mouseTrading = value;
+
+            if (value && (_preferences.StopLoss.Enabled || _preferences.TakeProfit.Enabled))
+                _trading?.ArmProtection(TradingInstrument, _preferences);
+
             Changed();
         }
     }
@@ -302,6 +317,8 @@ public sealed partial class OrderBookViewModel
             if (!IsTradeEditable || !OrderTypes.Contains(value) || value == _selectedOrderType)
                 return;
 
+            ReleaseHold();
+            _trading?.DisarmAutomatic(TradingInstrument);
             _selectedOrderType = value;
             _amountText = "";
             _quantityCurrency = OrderQuantityCurrency.Base;
@@ -315,7 +332,7 @@ public sealed partial class OrderBookViewModel
     }
 
     /// <summary>Prepares and validates only required input and exchange precision, without trading policy checks.</summary>
-    private (decimal Quantity, decimal Price) PreparedInput()
+    private (decimal Quantity, decimal Price) PreparedInput(decimal? explicitPrice = null, bool market = false)
     {
         if (_trading is null)
             throw new InvalidOperationException("Select a connected account.");
@@ -324,9 +341,14 @@ public sealed partial class OrderBookViewModel
 
         decimal price = 1;
 
-        if (IsLimitOrder)
+        if (market && QuantityCurrency == OrderQuantityCurrency.Quote)
+            throw new ArgumentException("Для рыночной заявки выберите количество.");
+
+        if (!market && IsLimitOrder)
         {
-            if (!TryPositive(PriceText, out price))
+            if (explicitPrice.HasValue)
+                price = explicitPrice.Value;
+            else if (!TryPositive(PriceText, out price))
                 throw new ArgumentException("Enter a limit price greater than zero.");
 
             price = _trading.GetOrderInputCalculator(TradingInstrument).PriceToPrecision(price);
@@ -347,7 +369,7 @@ public sealed partial class OrderBookViewModel
     public string TradingInputHint => ValidateOrderInput(out _);
 
     /// <summary>Checks the current book, account and draft for both command availability and submission.</summary>
-    private string ValidateOrderInput(out (decimal Quantity, decimal Price) input)
+    private string ValidateOrderInput(out (decimal Quantity, decimal Price) input, decimal? price = null, bool market = false, bool routeOnly = false)
     {
         input = default;
 
@@ -390,7 +412,8 @@ public sealed partial class OrderBookViewModel
 
         try
         {
-            input = PreparedInput();
+            if (!routeOnly)
+                input = PreparedInput(price, market);
 
             return "";
         }
@@ -511,6 +534,9 @@ public sealed partial class OrderBookViewModel
     /// <summary>Guards late authentication results and clears order input whenever account identity changes.</summary>
     private async Task BindAccountAsync(bool preserveTradeStatus = false)
     {
+        ReleaseHold();
+        _trading?.DisarmAutomatic(TradingInstrument);
+        _mouseTrading = false;
         var generation = ++_accountGeneration;
         var revision = _managerRevision;
         var selected = _selectedAccount;
@@ -636,13 +662,204 @@ public sealed partial class OrderBookViewModel
         return null;
     }
 
-    /// <summary>Validates and submits the same frozen order for buttons and mouse trading.</summary>
-    internal async Task TradeAsync(OrderSide side)
+    /// <summary>Signals the session that the current arrow gesture has ended.</summary>
+    internal void ReleaseHold() => _trading?.Release(TradingInstrument);
+
+    private InstrumentCommandSettings _preferences = new InstrumentCommandSettings();
+    public string ProtectionState => _trading?.ProtectionStatus(TradingInstrument) ?? "";
+
+    /// <summary>Updates settings used when explicitly enabling the quick trading switch.</summary>
+    internal void UpdatePreferences(InstrumentCommandSettings settings)
+    {
+        if (MouseTrading && (_preferences.StopLoss != settings.StopLoss || _preferences.TakeProfit != settings.TakeProfit ||
+            _preferences.Trailing != settings.Trailing || _preferences.ProfitTrailing != settings.ProfitTrailing))
+            _trading?.ArmProtection(TradingInstrument, settings);
+
+        _preferences = settings.Copy();
+    }
+
+    public string DraftSummary => $"{(string.IsNullOrEmpty(AmountText) ? "—" : AmountText)} {QuantityHeader}" + (PostOnly ? " · Post" : "") +
+        (ReduceOnly ? " · Reduce" : "") + (ShowPositionSide ? $" · {PositionTarget}" : "");
+
+    /// <summary>Applies settings to the current draft, clearing the quantity for an empty preset.</summary>
+    internal void ApplySlot(InstrumentCommandSettings settings)
+    {
+        var value = (settings.Monetary ? settings.Budgets : settings.Quantities)[settings.SelectedVolume];
+        _quantityCurrency = settings.Monetary ? OrderQuantityCurrency.Quote : OrderQuantityCurrency.Base;
+        _amountText = value.HasValue && (IsLimitOrder || !settings.Monetary) ? Format(value.Value) : "";
+        Changed();
+    }
+
+    /// <summary>Describes the trigger price and current working volume for the rendered row.</summary>
+    internal string TriggerHint(decimal price)
+    {
+        var snapshot = _update?.Snapshot;
+        var side = price > snapshot?.BestAsk ? "Long" : price < snapshot?.BestBid ? "Short" : "—";
+
+        return IsFutures && MouseTrading ? $"ПКМ · {side} · {price} · {DraftSummary}" : $"{price}";
+    }
+
+    /// <summary>Validates invocation against depth and account, using confirm for a frozen list of limit orders.</summary>
+    internal async Task QuickAsync(CommandInvocation invocation, Func<string, bool> confirm)
+    {
+        if (MouseTrading && invocation.Command == BookCommand.Flatten && _pendingSubmission is { } pending && !_exitQueued)
+        {
+            _exitQueued = true;
+            await pending.Task;
+            _exitQueued = false;
+        }
+
+        if (!MouseTrading || IsQuik || _tradeBusy || _disposed || invocation.ProfileId != SelectedAccount?.Id ||
+            invocation.Instrument != TradingInstrument || invocation.Connection != ConnectionId)
+            return;
+
+        if (invocation.AccountId != ConnectedAccountId)
+            return;
+
+        var error = ValidateOrderInput(out _, routeOnly: true);
+        var command = invocation.Command;
+
+        if (error.Length != 0)
+        {
+            _tradeStatus = error;
+            Changed();
+            return;
+        }
+
+        if (command is BookCommand.CancelLimits or BookCommand.CancelAll or BookCommand.Flatten)
+        {
+            var revision = _managerRevision;
+            var session = _trading!;
+            _tradeBusy = true;
+            Changed();
+
+            try
+            {
+                _tradeStatus = await session.ExitAsync(TradingInstrument, command, confirm,
+                    () => revision == _tradingManager!.Revision && _trading == session && !_disposed);
+            }
+            catch (Exception ex) { _tradeStatus = TradingErrorText.FromException(ex); }
+            finally
+            {
+                _tradeBusy = false;
+                Changed();
+            }
+
+            return;
+        }
+
+        var update = _subscription?.Current ?? _update;
+        var unavailable = MouseTradingUnavailableReason(update);
+
+        if (unavailable is not null)
+        {
+            _tradeStatus = unavailable;
+            Changed();
+            return;
+        }
+
+        var snapshot = update!.Snapshot!;
+
+        if (command is BookCommand.HoldLong or BookCommand.HoldShort)
+        {
+            var reason = ValidateOrderInput(out var input, market: true);
+
+            if (!IsFutures || ReduceOnly || PostOnly || reason.Length != 0)
+            {
+                _tradeStatus = reason.Length > 0 ? reason : "Удержание доступно на фьючерсах без Post/Reduce.";
+                Changed();
+                return;
+            }
+
+            var leg = command == BookCommand.HoldLong ? PositionSide.Long : PositionSide.Short;
+            var entry = new MarketOrderRequest(TradingInstrument, leg == PositionSide.Long ? OrderSide.Buy : OrderSide.Sell,
+                input.Quantity, false, ShowPositionSide ? leg : null);
+            var owner = _trading!;
+            _tradeStatus = $"Удержание {leg}";
+            Changed();
+            var result = await owner.HoldAsync(entry);
+
+            if (owner == _trading && !_disposed)
+            {
+                _tradeStatus = result;
+                Changed();
+            }
+
+            return;
+        }
+
+        if (command is BookCommand.TakeProfit or BookCommand.StopLoss)
+        {
+            if (!IsFutures || invocation.Price is not > 0)
+            {
+                _tradeStatus = "Нужны фьючерсная позиция и цена под курсором";
+                Changed();
+                return;
+            }
+
+            var session = _trading!;
+            _tradeBusy = true;
+            Changed();
+
+            try
+            {
+                session.ArmProtection(TradingInstrument, invocation.Settings);
+                _tradeStatus = await session.ProtectAsync(TradingInstrument,
+                    (SelectedPositionSide, command == BookCommand.TakeProfit, invocation.Price.Value));
+            }
+            catch (Exception) { _tradeStatus = "Проверьте защиту в Orders"; }
+            finally
+            {
+                _tradeBusy = false;
+                Changed();
+            }
+
+            return;
+        }
+
+        if (command is not (BookCommand.BestBuy or BookCommand.BestSell or BookCommand.MarketBuy or
+            BookCommand.MarketSell or BookCommand.TriggerEntry))
+            return;
+
+        var buy = command is BookCommand.BestBuy or BookCommand.MarketBuy;
+        var price = buy ? snapshot.BestBid : snapshot.BestAsk;
+        var market = command is BookCommand.MarketBuy or BookCommand.MarketSell;
+        decimal? trigger = null;
+
+        if (command == BookCommand.TriggerEntry)
+        {
+            trigger = invocation.Price;
+            price = trigger;
+            buy = trigger > snapshot.BestAsk;
+
+            if (!IsFutures || ReduceOnly || PostOnly || !buy && !(trigger < snapshot.BestBid))
+            {
+                _tradeStatus = "Стоп-вход доступен на фьючерсах вне спреда без Post/Reduce.";
+                Changed();
+                return;
+            }
+        }
+
+        if (price is not > 0 || market && PostOnly)
+        {
+            _tradeStatus = "Проверьте лучшую цену и Post-only.";
+            Changed();
+            return;
+        }
+
+        await TradeAsync(buy ? OrderSide.Buy : OrderSide.Sell, price, market, trigger);
+    }
+
+    /// <summary>Submits side at optional price using marketOrder for immediate fills or trigger for conditional entry.</summary>
+    internal async Task TradeAsync(OrderSide side, decimal? price = null, bool marketOrder = false, decimal? trigger = null)
     {
         if (_disposed || _tradeBusy)
             return;
 
-        var validationError = ValidateOrderInput(out var input);
+        if (_exitQueued || _trading?.Holding(TradingInstrument) == true)
+            return;
+
+        var validationError = ValidateOrderInput(out var input, price, marketOrder);
 
         if (validationError.Length != 0)
         {
@@ -659,11 +876,14 @@ public sealed partial class OrderBookViewModel
         var revision = _managerRevision;
         var instrument = TradingInstrument;
         var token = _stop.Token;
-        var limit = IsLimitOrder
+        var limit = IsLimitOrder && !marketOrder && trigger is null
             ? new LimitOrderRequest(instrument, side, input.Quantity, input.Price, PostOnly, ReduceOnly, SelectedPositionSide)
             : null;
-        var market = new MarketOrderRequest(instrument, side, input.Quantity, ReduceOnly, SelectedPositionSide);
+        var market = new MarketOrderRequest(instrument, side, input.Quantity, ReduceOnly,
+            trigger.HasValue && ShowPositionSide ? side == OrderSide.Buy ? PositionSide.Long : PositionSide.Short : SelectedPositionSide,
+            Trigger: trigger);
 
+        _pendingSubmission = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _tradeBusy = true;
         _tradeStatus = "";
 
@@ -706,6 +926,8 @@ public sealed partial class OrderBookViewModel
         }
         finally
         {
+            _pendingSubmission?.TrySetResult();
+            _pendingSubmission = null;
             _tradeBusy = false;
 
             if (!_disposed)

@@ -19,20 +19,24 @@ public sealed class InstrumentCommandSettingsWindow : Window
     private readonly string _connection;
     private readonly InstrumentKey _instrument;
     private readonly InstrumentCommandSettings _draft;
+    private readonly bool _global;
+    private readonly InstrumentCommandSettings _saved;
     private readonly List<Action> _readEditors = [];
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(8) };
 
     /// <summary>Builds explicit parameter pages; editors update only the detached draft on Save.</summary>
-    public InstrumentCommandSettingsWindow(BookCommandSettingsStore store, string connection, TradingInstrument instrument)
+    public InstrumentCommandSettingsWindow(BookCommandSettingsStore store, string connection, TradingInstrument instrument, bool global = false)
     {
         _store = store;
         _connection = connection;
         _instrument = instrument.Key;
-        var saved = store.Get(connection, instrument.Key);
+        _global = global;
+        var saved = _saved = store.Get(connection, instrument.Key);
         _draft = saved.Copy() with
         {
             StopLoss = saved.StopLoss with { },
             TakeProfit = saved.TakeProfit with { },
+            ProfitTrailing = saved.ProfitTrailing with { },
             Trailing = saved.Trailing with { },
             Stop = saved.Stop with { }
         };
@@ -51,7 +55,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
         var notice = new TextBlock
         {
             Text = $"{connection} · {instrument.Key.Board} · {instrument.Key.SecurityId}\n" +
-                "Настройки SL/TP и трейлинга. Исполнение не реализовано. Возможности сервера неизвестны.",
+                "Автозащита включается с быстрой торговлей. Локальный трейлинг требует запущенного BotView.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new(8),
             Foreground = Brushes.DarkGoldenrod
@@ -91,8 +95,16 @@ public sealed class InstrumentCommandSettingsWindow : Window
         Protection(protection, "Stop Loss", _draft.StopLoss);
         Protection(protection, "Take Profit", _draft.TakeProfit);
         var trailing = Page(tabs, "Трейлинг");
-        Fields(trailing, _draft.Trailing, ("Enabled", "Включён в настройках"), ("Distance", "Расстояние"),
-            ("Step", "Шаг перемещения"), ("Activation", "Порог активации"), ("Unit", "Единицы расстояния"));
+        trailing.Children.Add(new TextBlock
+        {
+            Text = "Общие настройки для всех счетов и инструментов с активной защитой. " +
+                "Сопровождение работает локально, пока запущен BotView. При локальном TP фиксированная заявка снимается.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6)
+        });
+        Fields(trailing, _draft.Trailing, ("Enabled", "Сопровождать Stop Loss"), ("Distance", "Расстояние"),
+            ("Unit", "Единицы расстояния"));
+        Fields(trailing, _draft.ProfitTrailing, ("Enabled", "Сопровождать Take Profit"),
+            ("Distance", "Откат после активации"), ("Unit", "Единицы расстояния"));
         var stop = Page(tabs, "Стоп-заявки");
         Fields(stop, _draft.Stop, ("Side", "Направление"), ("Execution", "Тип исполнения"),
             ("TriggerPrice", "Цена активации"), ("LimitPrice", "Лимитная цена"), ("Offset", "Смещение вместо цены"),
@@ -105,6 +117,17 @@ public sealed class InstrumentCommandSettingsWindow : Window
             ("FastScrollSteps", "Шагов ускоренной прокрутки"), ("StepIncrement", "Изменение множителя шага"),
             ("RulerUnits", "Единицы линейки"), ("MarketDataSource", "Источник маркет-даты"),
             ("MarketDataScope", "Область маркет-даты"));
+
+        if (global)
+        {
+            Title = "Общие настройки · Торговля · Трейлинг";
+            notice.Text = "Торговля · Трейлинг TP и SL";
+            tabs.SelectedIndex = 2;
+
+            foreach (TabItem item in tabs.Items)
+                if (item != tabs.SelectedItem)
+                    item.Visibility = Visibility.Collapsed;
+        }
     }
 
     /// <summary>Adds the same typed controls to independent SL and TP records.</summary>
@@ -239,7 +262,11 @@ public sealed class InstrumentCommandSettingsWindow : Window
             foreach (var read in _readEditors) read();
 
             BookCommandSettingsStore.Validate(_draft);
-            _store.Put(_connection, _instrument, _draft);
+            if (_global || _saved.Trailing != _draft.Trailing || _saved.ProfitTrailing != _draft.ProfitTrailing)
+                _store.SetTrailing(_draft.Trailing, _draft.ProfitTrailing);
+
+            if (!_global)
+                _store.Put(_connection, _instrument, _draft);
 
             return true;
         }
@@ -274,7 +301,11 @@ public sealed class HotkeysSettingsWindow : Window
     public HotkeysSettingsWindow(BookCommandSettingsStore store)
     {
         _store = store;
-        _bindings = store.Load().Bindings;
+        var document = store.Load();
+        _bindings = document.Bindings;
+
+        if (document.Conflicts is { Length: > 0 })
+            _status.Text = "Сняты пересекающиеся назначения версии 1 · " + string.Join(", ", document.Conflicts);
         Title = "Настройки → Горячие клавиши";
         Width = 800;
         Height = 740;
@@ -407,7 +438,7 @@ public sealed class HotkeysSettingsWindow : Window
     private void Persist()
     {
         var bindings = _bindings.Select(b => b with { Enabled = _editors[b.Command].Enabled.IsChecked == true }).ToArray();
-        _store.Save(_store.Load() with { Bindings = bindings });
+        _store.Save(_store.Load() with { Bindings = bindings, Conflicts = [] });
     }
 
     /// <summary>Imports the entire validated document and refreshes the editor.</summary>

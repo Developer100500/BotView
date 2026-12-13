@@ -2,12 +2,15 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:BotView.Views"
-        Title="{Binding Title}" Width="420" Height="820" MinWidth="340" MinHeight="480"
-        Background="#0B1120" Foreground="#E5E7EB" FontFamily="Segoe UI" WindowStartupLocation="CenterOwner">
+        Title="{Binding Title}" Width="306" Height="800" MinWidth="270" MinHeight="480"
+        Background="#0B1120" Foreground="#E5E7EB" FontFamily="Segoe UI" WindowStartupLocation="Manual">
     <Window.Resources>
-        <ResourceDictionary Source="TradingWindowStyles.xaml"/>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="TradingWindowStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        </ResourceDictionary>
     </Window.Resources>
-    <views:OrderBookLayoutGrid x:Name="Root" Margin="8" Background="#0B1120">
+    <views:OrderBookLayoutGrid x:Name="Root" Margin="4" Background="#0B1120">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -19,17 +22,22 @@
         <Grid x:Name="BookHeader" Margin="0,0,0,4">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel>
-                <TextBlock Text="{Binding Symbol}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding Symbol}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="{Binding Exchange}" Foreground="#94A3B8" FontSize="11"/>
+                    <TextBlock Text="{Binding MarketLabel}" FontSize="10" Margin="4,0"/>
                     <TextBlock Text="{Binding EnvironmentText}" Foreground="#FBBF24" FontWeight="SemiBold" FontSize="11" Margin="5,0,0,0"/>
                 </StackPanel>
             </StackPanel>
-            <Button Grid.Column="1" Content="Center" Command="{Binding CenterCommand}" VerticalAlignment="Center" ToolTip="Center on market"/>
+            <StackPanel Grid.Column="1">
+                <CheckBox x:Name="MouseTradingCheckBox" Content="Быстрая торговля" FontSize="11"
+                          IsChecked="{Binding MouseTrading}" IsEnabled="{Binding CanSelectMouseTrading}"/>
+                <ToggleButton x:Name="FormToggle" Content="Заявка · F8" FontSize="10" Focusable="False"/>
+            </StackPanel>
         </Grid>
-        <Expander x:Name="DepthSettings" Grid.Row="1" Header="Depth display settings" Foreground="#94A3B8" Margin="0,0,0,4" MaxHeight="150">
-            <StackPanel>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Expander x:Name="DepthSettings" Grid.Row="1" Header="Глубина и настройки" Foreground="#94A3B8" Margin="0,0,0,4" MaxHeight="150">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
                     <StackPanel Margin="4,4,0,2">
                         <WrapPanel Margin="0,0,0,4">
                             <TextBlock Text="{Binding StepText}" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11"/>
@@ -61,28 +69,27 @@
                         </WrapPanel>
                         <TextBlock Text="{Binding VolumeScaleHint}" Style="{StaticResource OptionalText}" Margin="0,3,0,0"/>
                     </StackPanel>
-                </ScrollViewer>
                 <WrapPanel>
+                    <CheckBox x:Name="LargeText" Content="Крупный шрифт" Margin="4"/>
+                    <Button Content="Центр" Command="{Binding CenterCommand}"/>
                     <Button x:Name="CommandSettingsButton" Content="Настройки (F4)" Margin="0,0,4,4"/>
                 </WrapPanel>
-            </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
         </Expander>
-        <Grid Grid.Row="2" Background="#182235" Height="24">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="34*"/><ColumnDefinition Width="34*"/><ColumnDefinition Width="32*"/></Grid.ColumnDefinitions>
-            <TextBlock Text="{Binding BaseHeader}" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="4,0,6,0"/>
-            <TextBlock Grid.Column="1" Text="Price" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="4,0,6,0"/>
-            <TextBlock Grid.Column="2" Text="{Binding QuoteHeader}" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="4,0,6,0"/>
-        </Grid>
-        <views:OrderBookLadderControl x:Name="Ladder" Grid.Row="3"
-            ToolTip="Scroll to browse prices. Click to select a price. Mouse trading: bid rows Buy, ask rows Sell; spread selects price only. An em dash means depth is unavailable."/>
-        <TextBlock x:Name="ConnectionStatus" Grid.Row="4" Text="{Binding StatusText}" Style="{StaticResource OptionalText}" FontSize="10" MaxHeight="32" Margin="0,4"/>
-        <Grid Grid.Row="5">
+        <TextBlock Grid.Row="2" Text="{Binding StatusText}" FontSize="10" TextTrimming="CharacterEllipsis"/>
+        <views:OrderBookLadderControl x:Name="Ladder" Grid.Row="3"/>
+        <StackPanel Grid.Row="4" x:Name="ConnectionStatus">
+            <TextBlock x:Name="WorkingVolumeUnits" Foreground="#67E8F9" FontSize="11" TextWrapping="Wrap"/>
+            <TextBlock FontSize="11" TextTrimming="CharacterEllipsis"><Run Text="{Binding SelectedAccount.Name, Mode=OneWay}"/> · <Run Text="{Binding PositionsText, Mode=OneWay}"/></TextBlock>
+            <TextBlock Text="{Binding ProtectionState}" Style="{StaticResource OptionalText}" Foreground="#67E8F9"/>
+            <TextBlock x:Name="CommandStatus" Foreground="#FBBF24" TextWrapping="Wrap" MaxHeight="32" FontSize="11"/>
+            <TextBlock Text="{Binding TradeStatus}" ToolTip="{Binding TradeStatus}" Foreground="#FBBF24" TextWrapping="Wrap" MaxHeight="32" FontSize="11"/>
+        </StackPanel>
+        <Grid Grid.Row="5" Visibility="{Binding IsChecked, ElementName=FormToggle, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <ScrollViewer x:Name="TradeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
-                    <TextBlock x:Name="WorkingVolumeUnits" Foreground="#94A3B8" FontSize="11"/>
-                    <WrapPanel x:Name="WorkingVolumes"/>
-                    <TextBlock x:Name="CommandStatus" Foreground="#FBBF24" TextWrapping="Wrap" MaxHeight="78" FontSize="10" Margin="0,2,0,6"/>
                     <Grid Margin="0,0,0,4">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <ComboBox x:Name="AccountSelector" ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount}"
@@ -118,8 +125,6 @@
                         <TextBox x:Name="PriceInput" Grid.Row="1" IsEnabled="{Binding IsLimitOrder}" Text="{Binding PriceText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,4"/>
                         <TextBox x:Name="QuantityInput" Grid.Row="1" Grid.Column="2" Text="{Binding AmountText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,4"/>
                     </Grid>
-                    <CheckBox x:Name="MouseTradingCheckBox" Content="Mouse trading" IsChecked="{Binding MouseTrading}" IsEnabled="{Binding CanSelectMouseTrading}"
-                              ToolTip="Left click on bid rows sends Buy; ask rows send Sell. Spread selects price only. Uses Quantity and current order options." Margin="0,0,0,4"/>
                     <StackPanel>
                         <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
                             <DataTrigger Binding="{Binding IsFutures}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>

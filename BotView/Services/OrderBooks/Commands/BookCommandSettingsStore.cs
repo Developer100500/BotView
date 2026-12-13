@@ -32,7 +32,22 @@ public sealed class BookCommandSettingsStore
     {
         lock (_sync)
         {
-            return File.Exists(_path) ? Parse(File.ReadAllText(_path)) : new(1, BookCommandCatalog.Defaults(), []);
+            if (!File.Exists(_path))
+                return new BookCommandDocument(2, BookCommandCatalog.Defaults(), []);
+
+            var json = File.ReadAllText(_path);
+            var document = Parse(json);
+
+            if (document.Version == 1)
+            {
+                if (!File.Exists(_path + ".v1.bak"))
+                    File.Copy(_path, _path + ".v1.bak");
+
+                document = Migrate(document);
+                Save(document);
+            }
+
+            return document;
         }
     }
 
@@ -63,8 +78,22 @@ public sealed class BookCommandSettingsStore
     }
 
     /// <summary>Loads one instrument's preferences independently of the selected account.</summary>
-    public InstrumentCommandSettings Get(string connection, InstrumentKey instrument) =>
-        Load().Instruments.SingleOrDefault(i => i.Connection == connection && i.Instrument == instrument)?.Settings.Copy() ?? new();
+    public InstrumentCommandSettings Get(string connection, InstrumentKey instrument)
+    {
+        var document = Load();
+        var saved = document.Instruments.SingleOrDefault(i => i.Connection == connection &&
+            i.Instrument == instrument)?.Settings.Copy() ?? new InstrumentCommandSettings();
+
+        return saved with
+        {
+            Trailing = document.GlobalStop ?? saved.Trailing,
+            ProfitTrailing = document.GlobalProfit ?? saved.ProfitTrailing
+        };
+    }
+
+    /// <summary>Persists common stop and profit trailing rules after validation.</summary>
+    internal void SetTrailing(TrailingSettings stop, TrailingSettings profit) =>
+        Save(Load() with { GlobalStop = stop, GlobalProfit = profit });
 
     /// <summary>Preserves other instruments and global bindings when updating one book.</summary>
     public void Put(string connection, InstrumentKey instrument, InstrumentCommandSettings settings)
@@ -76,7 +105,37 @@ public sealed class BookCommandSettingsStore
     }
 
     /// <summary>Imports only after parsing and validating all bindings and instruments.</summary>
-    public void Import(string path) => Save(Parse(File.ReadAllText(path)));
+    public void Import(string path) => Save(Migrate(Parse(File.ReadAllText(path))));
+
+    /// <summary>Extends legacy document with new commands and clears conflicting assignments.</summary>
+    private static BookCommandDocument Migrate(BookCommandDocument document)
+    {
+        if (document.Version != 1)
+            return document;
+
+        var bindings = BookCommandCatalog.Defaults();
+        var reserved = bindings.Where(b => b.Command >= BookCommand.Center && b.Key != Key.None).Select(b => b.Key).ToHashSet();
+        var conflicts = new List<string>();
+
+        foreach (var old in document.Bindings)
+        {
+            var index = Array.FindIndex(bindings, b => b.Command == old.Command);
+
+            if (index < 0 || old.Command >= BookCommand.Center)
+                throw new InvalidDataException("Неизвестная команда версии 1.");
+
+            if (reserved.Contains(old.Key))
+                conflicts.Add($"{BookCommandCatalog.All.Single(d => d.Id == old.Command).Label} ({old.Key})");
+
+            bindings[index] = reserved.Contains(old.Key) || old.Command == BookCommand.QuantityUnits
+                ? old with { Key = Key.None, Enabled = false } : old;
+        }
+
+        var migrated = document with { Version = 2, Bindings = bindings, Conflicts = conflicts.ToArray() };
+        Validate(migrated);
+
+        return migrated;
+    }
 
     /// <summary>Exports only command preferences, never profiles or credentials.</summary>
     public void Export(string path) => File.WriteAllText(path, JsonSerializer.Serialize(Load(), JsonOptions));
@@ -86,7 +145,17 @@ public sealed class BookCommandSettingsStore
     {
         var document = JsonSerializer.Deserialize<BookCommandDocument>(json, JsonOptions)
             ?? throw new InvalidDataException("Пустой документ настроек.");
-        Validate(document);
+        if (document.Version == 1)
+        {
+            if (document.Bindings is null || document.Bindings.Length != (int)BookCommand.Center ||
+                document.Bindings.Any(b => b is null) ||
+                document.Bindings.Select(b => b.Command).Distinct().Count() != document.Bindings.Length)
+                throw new InvalidDataException("Неполный документ версии 1.");
+
+            Migrate(document);
+        }
+        else
+            Validate(document);
 
         return document;
     }
@@ -94,7 +163,7 @@ public sealed class BookCommandSettingsStore
     /// <summary>Applies the same validation to imported files and settings edited by the UI.</summary>
     public static void Validate(BookCommandDocument document)
     {
-        if (document.Version != 1 || document.Bindings is null || document.Instruments is null ||
+        if (document.Version != 2 || document.Bindings is null || document.Instruments is null ||
             document.Bindings.Length != BookCommandCatalog.All.Count || document.Bindings.Any(b => b is null) ||
             document.Bindings.Select(b => b.Command).Distinct().Count() != BookCommandCatalog.All.Count)
             throw new InvalidDataException("Неподдерживаемый или неполный документ настроек.");
@@ -119,6 +188,12 @@ public sealed class BookCommandSettingsStore
             document.Instruments.GroupBy(i => (i.Connection, i.Instrument)).Any(g => g.Count() > 1))
             throw new InvalidDataException("Некорректный или повторяющийся инструмент.");
 
+        Validate(new InstrumentCommandSettings
+        {
+            Trailing = document.GlobalStop ?? new TrailingSettings(),
+            ProfitTrailing = document.GlobalProfit ?? new TrailingSettings()
+        });
+
         foreach (var entry in document.Instruments) Validate(entry.Settings);
     }
 
@@ -142,11 +217,17 @@ public sealed class BookCommandSettingsStore
                 throw new InvalidDataException("Для включённых SL/TP задайте положительное расстояние.");
         }
 
+        foreach (var rule in new[] { settings.Trailing, settings.ProfitTrailing })
+        {
+            if (rule is null || !Enum.IsDefined(rule.Unit) || rule.Distance is <= 0 ||
+                rule.Enabled && rule.Distance is null || rule.Unit == DistanceUnit.Percent && rule.Distance >= 100)
+                throw new InvalidDataException("Проверьте расстояние трейлинга.");
+        }
+
         var trailing = settings.Trailing;
         var stop = settings.Stop;
 
         if (!Enum.IsDefined(trailing.Unit) || trailing.Distance is <= 0 || trailing.Step is <= 0 || trailing.Activation < 0 ||
-            trailing.Enabled && (trailing.Distance is null || trailing.Step is null) ||
             !Enum.IsDefined(stop.Side) || !Enum.IsDefined(stop.Execution) || !Enum.IsDefined(stop.Volume) ||
             !Enum.IsDefined(stop.Location) || stop.TriggerPrice is <= 0 || stop.LimitPrice is <= 0 || stop.Offset is < 0 ||
             stop.LimitPrice is not null && stop.Offset is not null)

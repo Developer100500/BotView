@@ -28,6 +28,10 @@ public interface ITradingService : IAsyncDisposable
     /// <summary>Requests cancellation once; a returned acknowledgement is not a promise of no fills.</summary>
     Task<OrderSnapshot> CancelOrderAsync(OrderReference order, CancellationToken ct = default);
 
+    /// <summary>Reads the last traded price of instrument with cancellation token ct.</summary>
+    Task<decimal> FetchLastAsync(InstrumentKey instrument, CancellationToken ct = default) =>
+        throw new NotSupportedException("Нет источника цены срабатывания.");
+
     /// <summary>Fetches a specific exchange order.</summary>
     Task<OrderSnapshot> FetchOrderAsync(OrderReference order, CancellationToken ct = default);
 

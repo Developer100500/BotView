@@ -370,8 +370,8 @@ public sealed class OrderBookTests
             var pixels = new byte[320 * 440 * 4];
             bitmap.CopyPixels(pixels, 320 * 4, 0);
 
-            Assert.True(HasColor(pixels, 0xFC, 0xE4, 0xE4));
-            Assert.True(HasColor(pixels, 0xE1, 0xF4, 0xE6));
+            Assert.True(HasColor(pixels, 0x34, 0x21, 0x2C));
+            Assert.True(HasColor(pixels, 0x10, 0x2E, 0x32));
             Assert.True(HasColor(pixels, 0x11, 0x18, 0x27));
             vm.SelectPrice(100.03m);
 

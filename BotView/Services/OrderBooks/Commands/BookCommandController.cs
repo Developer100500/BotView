@@ -23,6 +23,7 @@ public sealed class BookCommandController
     private readonly Func<(Guid? Profile, string? Account)> _account;
     private BookCommandDefinition? _mode;
     private decimal? _rulerStart;
+    private BotView.Models.CommandBinding[] _bindings;
 
     public string Connection { get; }
     public InstrumentKey Instrument { get; }
@@ -31,10 +32,24 @@ public sealed class BookCommandController
 
     public string? ActiveMode => _mode?.Label;
 
+    private Key? _held;
+    public event Action? Released;
+
+    /// <summary>Ends the current held key on focus loss even if key-up goes to another application.</summary>
+    internal void ReleaseHeld()
+    {
+        if (_held is not null)
+        {
+            _held = null;
+            Released?.Invoke();
+        }
+    }
+
     public event Action? Changed;
     public event Action? SettingsRequested;
+    public event Action<InstrumentCommandSettings>? SlotSelected;
 
-    /// <summary>Accepts only a settings store and invocation handler, never the real trade path.</summary>
+    /// <summary>Links connection and instrument to store, command handler and current account resolver.</summary>
     public BookCommandController(string connection, InstrumentKey instrument, BookCommandSettingsStore store,
         ICommandInvocationHandler handler, Func<(Guid? Profile, string? Account)>? account = null)
     {
@@ -43,6 +58,7 @@ public sealed class BookCommandController
         _store = store;
         _handler = handler;
         _account = account ?? (() => (null, null));
+        _bindings = store.Load().Bindings;
         Settings = store.Get(connection, instrument);
     }
 
@@ -50,22 +66,15 @@ public sealed class BookCommandController
     public void Reload()
     {
         Reset();
+        _bindings = _store.Load().Bindings;
         Settings = _store.Get(Connection, Instrument);
         Changed?.Invoke();
     }
 
-    /// <summary>Consumes a recognized initial press, suppressing repeats and applying only local preferences.</summary>
-    public bool KeyDown(Key key, bool repeat = false)
+    /// <summary>Resolves key, ignores repeat presses and captures cursor price for row commands.</summary>
+    public bool KeyDown(Key key, bool repeat = false, decimal? cursor = null)
     {
-        if (key == Key.Escape)
-        {
-            var active = _mode is not null;
-            Reset();
-
-            return active;
-        }
-
-        var binding = _store.Load().Bindings.SingleOrDefault(b => b.Enabled && b.Key == key && key != Key.None);
+        var binding = _bindings.SingleOrDefault(b => b.Enabled && b.Key == key && key != Key.None);
 
         if (binding is null)
             return false;
@@ -85,6 +94,7 @@ public sealed class BookCommandController
         else if (command.Id is >= BookCommand.Volume1 and <= BookCommand.Volume5)
         {
             Save(Settings with { SelectedVolume = (int)command.Id - (int)BookCommand.Volume1 });
+            SlotSelected?.Invoke(Settings);
         }
         else if (command.Id == BookCommand.QuantityUnits)
         {
@@ -93,7 +103,15 @@ public sealed class BookCommandController
         else if (command.Gesture == CommandGesture.Press)
         {
             Reset();
-            Invoke(command.Id);
+            if (command.Id is BookCommand.HoldLong or BookCommand.HoldShort)
+            {
+                if (_held.HasValue)
+                    return true;
+
+                _held = key;
+            }
+
+            Invoke(command.Id, cursor);
         }
         else
         {
@@ -112,7 +130,10 @@ public sealed class BookCommandController
     /// <summary>Ends held modes on physical release even when the cursor has left the ladder.</summary>
     public void KeyUp(Key key)
     {
-        var binding = _mode is null ? null : _store.Load().Bindings.Single(b => b.Command == _mode.Id);
+        if (_held == key)
+            ReleaseHeld();
+
+        var binding = _mode is null ? null : _bindings.Single(b => b.Command == _mode.Id);
 
         if (binding?.Key == key && _mode!.Gesture is CommandGesture.HoldClick or CommandGesture.HoldWheel)
             Reset();
@@ -121,6 +142,14 @@ public sealed class BookCommandController
     /// <summary>Consumes all clicks during a mode; a missing row or double click never reaches mouse trading.</summary>
     public bool Click(decimal? price, MouseButton button, int clickCount = 1)
     {
+        if (_mode is null && button == MouseButton.Right)
+        {
+            if (price.HasValue && clickCount == 1)
+                Invoke(BookCommand.TriggerEntry, price, button: button);
+
+            return true;
+        }
+
         if (_mode is null)
             return false;
         if (price is null || clickCount != 1 || _mode.Gesture == CommandGesture.HoldWheel)
@@ -144,7 +173,7 @@ public sealed class BookCommandController
         return true;
     }
 
-    /// <summary>Intercepts wheel input for any active mode; only wheel modes issue a stub invocation.</summary>
+    /// <summary>Consumes wheel delta while a gesture is active and routes wheel commands.</summary>
     public bool Wheel(int delta)
     {
         if (_mode is null)
@@ -163,7 +192,7 @@ public sealed class BookCommandController
         Changed?.Invoke();
     }
 
-    /// <summary>Saves local quantity selection without editing the legacy order form.</summary>
+    /// <summary>Saves settings for the current listing and notifies the view.</summary>
     private void Save(InstrumentCommandSettings settings)
     {
         _store.Put(Connection, Instrument, settings);
@@ -171,7 +200,7 @@ public sealed class BookCommandController
         Changed?.Invoke();
     }
 
-    /// <summary>Freezes context and optional values before invoking the transport-free handler.</summary>
+    /// <summary>Freezes command, price, end price, button and wheel values for the active account.</summary>
     private void Invoke(BookCommand command, decimal? price = null, decimal? endPrice = null,
         MouseButton? button = null, int? wheel = null)
     {

@@ -170,7 +170,12 @@ namespace BotView.ViewModels
                 }
 
                 RemoveComparison();
+                _environment = TradingEnvironment.Production;
+                _market = TradingMarket.CryptoSpot;
+                ++_catalogRevision;
+                _contractSymbols = null;
                 _selectedExchange = value;
+                OnPropertyChanged(nameof(ChartRoute));
                 _loadedSymbolsExchange = null;
                 _allSymbols = [];
                 _searchText = "";
@@ -199,6 +204,63 @@ namespace BotView.ViewModels
             }
         }
 
+        /// <summary>Resolves candidates for symbol on the exact market and environment with cancellation token ct.</summary>
+        internal async Task<TradingInstrument[]> ListingsAsync(string symbol, TradingMarket market,
+            TradingEnvironment environment, CancellationToken ct)
+        {
+            var route = new CandleCacheKey(SelectedExchange, symbol, "", environment, market);
+            var listings = await _exchangeService.GetInstrumentsAsync(route.Connection, ct);
+            ct.ThrowIfCancellationRequested();
+
+            return listings.Where(i => i.Key == (route with { Symbol = i.Symbol }).Listing &&
+                (market == TradingMarket.CryptoSpot || symbol.Contains(':')
+                    ? i.Symbol == symbol
+                    : i.Symbol == symbol + ":USDT" || i.Symbol.StartsWith(symbol + ":USDT-", StringComparison.Ordinal)))
+                .ToArray();
+        }
+
+        private TradingMarket _market = TradingMarket.CryptoSpot;
+        private TradingEnvironment _environment = TradingEnvironment.Production;
+        private List<string>? _contractSymbols;
+        private int _catalogRevision;
+        internal CandleCacheKey ChartKey => new CandleCacheKey(SelectedExchange, SelectedSymbol,
+            SelectedTimeframe, _environment, _market);
+        public string ChartRoute => $"{SelectedExchange} · {SelectedSymbol} · {_market} · {_environment}";
+
+        /// <summary>Loads the next search catalog for market and environment without switching the chart.</summary>
+        internal async Task LoadMarketAsync(TradingMarket market, TradingEnvironment environment)
+        {
+            var revision = ++_catalogRevision;
+            var route = new CandleCacheKey(SelectedExchange, "", "", environment, market);
+            _contractSymbols = route.Connection == SelectedExchange ? null : [];
+            UpdateSearchResults();
+
+            if (_contractSymbols is null)
+                return;
+
+            var symbols = await _exchangeService.GetAvailableSymbolsAsync(route.Connection, CancellationToken.None);
+
+            if (revision == _catalogRevision && SelectedExchange == route.Exchange)
+            {
+                _contractSymbols = symbols;
+                UpdateSearchResults();
+            }
+        }
+
+        /// <summary>Commits the resolved symbol, market and environment together before starting a load.</summary>
+        internal void SelectListing(string symbol, TradingMarket market, TradingEnvironment environment)
+        {
+            bool changed = _market != market || _environment != environment;
+            _market = market;
+            _environment = environment;
+            bool same = SelectedSymbol == symbol;
+            SelectSearchResult(symbol);
+            OnPropertyChanged(nameof(ChartRoute));
+
+            if (changed && same)
+                _ = StartSelectionLoadAsync();
+        }
+
         public string SelectedSymbol
         {
             get => _selectedSymbol;
@@ -210,6 +272,7 @@ namespace BotView.ViewModels
                 }
 
                 _selectedSymbol = value;
+                OnPropertyChanged(nameof(ChartRoute));
 
                 if (string.Equals(_comparisonSymbol, value, StringComparison.OrdinalIgnoreCase))
                     RemoveComparison();
@@ -547,8 +610,7 @@ namespace BotView.ViewModels
                 }
 
                 ct.ThrowIfCancellationRequested();
-                var key = new CandleCacheKey(
-                    SelectedExchange, SelectedSymbol, SelectedTimeframe);
+                var key = ChartKey;
                 await SwitchSubscriptionAsync(key, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -760,7 +822,7 @@ namespace BotView.ViewModels
                 UpdateSearchResults();
                 UpdateComparisonSearchResults();
 
-                if (_allSymbols.Count > 0 &&
+                if (ChartKey.Connection == SelectedExchange && _allSymbols.Count > 0 &&
                     !_allSymbols.Contains(SelectedSymbol, StringComparer.OrdinalIgnoreCase))
                 {
                     var fallback = _allSymbols.FirstOrDefault(s =>
@@ -773,6 +835,7 @@ namespace BotView.ViewModels
                     {
                         _selectedSymbol = fallback;
                         OnPropertyChanged(nameof(SelectedSymbol));
+                        OnPropertyChanged(nameof(ChartRoute));
                         SymbolChanged?.Invoke(_selectedSymbol);
                     }
                     finally
@@ -821,7 +884,7 @@ namespace BotView.ViewModels
 
             var query = _searchText.Trim();
 
-            if (query.Length == 0 || _allSymbols.Count == 0)
+            if (query.Length == 0 || (_contractSymbols ?? _allSymbols).Count == 0)
             {
                 IsSearchDropdownOpen = false;
 
@@ -829,14 +892,14 @@ namespace BotView.ViewModels
             }
 
             // Exact match after selecting from dropdown — keep field filled, hide popup.
-            if (_allSymbols.Any(s => s.Equals(query, StringComparison.OrdinalIgnoreCase)))
+            if (_contractSymbols is null && _allSymbols.Any(s => s.Equals(query, StringComparison.OrdinalIgnoreCase)))
             {
                 IsSearchDropdownOpen = false;
 
                 return;
             }
 
-            foreach (var symbol in _allSymbols
+            foreach (var symbol in (_contractSymbols ?? _allSymbols)
                          .Where(s => s.Contains(query, StringComparison.OrdinalIgnoreCase))
                          .Take(MaxSearchResults))
             {
@@ -953,7 +1016,7 @@ namespace BotView.ViewModels
             if (!_isReady || CurrentSeries == null || ComparisonSymbol is not { } symbol)
                 return;
 
-            var key = new CandleCacheKey(SelectedExchange, symbol, SelectedTimeframe);
+            var key = new CandleCacheKey(SelectedExchange, symbol, SelectedTimeframe, _environment);
             var source = new CancellationTokenSource();
             _comparisonSessionCts = source;
             var token = source.Token;
@@ -1080,8 +1143,7 @@ namespace BotView.ViewModels
 
                 var sub = await _marketDataService.SubscribeAsync(key, initialHistory: HistoryBatchSize, ct: ct);
 
-                if (ct.IsCancellationRequested || !_isReady || key != new CandleCacheKey(
-                        SelectedExchange, SelectedSymbol, SelectedTimeframe))
+                if (ct.IsCancellationRequested || !_isReady || key != ChartKey)
                 {
                     sub.Dispose();
                     ct.ThrowIfCancellationRequested();
@@ -1121,8 +1183,7 @@ namespace BotView.ViewModels
             {
                 ct.ThrowIfCancellationRequested();
 
-                if (!_isReady || key != new CandleCacheKey(
-                        SelectedExchange, SelectedSymbol, SelectedTimeframe))
+                if (!_isReady || key != ChartKey)
                 {
                     return;
                 }
@@ -1131,18 +1192,7 @@ namespace BotView.ViewModels
                 _subscription = null;
                 CurrentSeries = null;
 
-                ErrorOccurred?.Invoke(
-                    "Exchange connection error",
-                    $"Could not load data from exchange {SelectedExchange}:\n\n{ex.Message}\n\nDemo data will be loaded.");
-
-                var demoData = _dataProvider.LoadDemoData(key.Timeframe);
-                var demoSeries = new CandleSeries();
-                demoSeries.LoadInitial(demoData);
-                CurrentSeries = demoSeries;
-                ChartSeriesReady?.Invoke(demoSeries, key.Timeframe, false, seriesVersion);
-
-                if (ComparisonSymbol != null)
-                    ComparisonStatusText = "Comparison is unavailable for demo data.";
+                ErrorOccurred?.Invoke("Свечи недоступны", $"{ChartRoute}\n{ex.Message}");
             }
         }
 

@@ -160,7 +160,7 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
         }
     }
 
-    public int[] Multipliers { get; } = [1, 5, 10];
+    public int[] Multipliers { get; } = [1, 5, 10, 20, 50, 100, 200, 500, 1000];
 
     public int Multiplier
     {
@@ -173,6 +173,28 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
                 Changed();
             }
         }
+    }
+
+    /// <summary>Formats the signed distance of row from the ungrouped best quote, using the nearer side inside the spread.</summary>
+    internal string? HoverPercent(OrderBookRow row)
+    {
+        if (_update?.Snapshot is not { } book)
+            return null;
+
+        decimal? reference = row.Side switch
+        {
+            OrderBookSide.Bid => book.BestBid,
+            OrderBookSide.Ask => book.BestAsk,
+            _ when book.BestBid is { } bid && book.BestAsk is { } ask =>
+                row.Price - bid <= ask - row.Price ? bid : ask,
+            _ => null
+        };
+
+        if (reference is not > 0)
+            return null;
+
+        var percent = (row.Price - reference.Value) / reference.Value * 100m;
+        return percent.ToString("+0.00####;-0.00####;0.00", CultureInfo.InvariantCulture) + "%";
     }
 
     public bool IsFollowing => _followMarket;
@@ -299,7 +321,7 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
             {
                 OwnOrderCount = _ownOrders.Count(o =>
                     !TradingAccountSession.Terminal(o.State)
-                    && o.Price is { } price
+                    && (o.Trigger ?? o.Price) is { } price
                     && (o.Side == OrderSide.Buy ? decimal.Floor(price / step) : decimal.Ceiling(price / step)) * step == row.Price)
             })
             .ToArray();
@@ -325,7 +347,7 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
     public void SelectPrice(decimal price)
     {
         if (IsTradeEditable)
-            PriceText = Format(price);
+            PriceText = price.ToString(CultureInfo.InvariantCulture);
     }
 
     internal static bool TryPositive(string text, out decimal value) =>
@@ -356,6 +378,8 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
 
     private async Task DisposeCoreAsync()
     {
+        ReleaseHold();
+        _trading?.DisarmAutomatic(TradingInstrument);
         _disposed = true;
         ++_accountGeneration;
 

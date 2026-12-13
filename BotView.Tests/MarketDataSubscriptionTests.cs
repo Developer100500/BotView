@@ -34,6 +34,23 @@ public sealed class MarketDataSubscriptionTests
         yield break;
     }
 
+    /// <summary>Checks separate initial loads, streams and older history for each futures network.</summary>
+    [Fact]
+    public async Task DerivativesUseOneRouteThroughoutSubscription()
+    {
+        var exchange = Exchange([Bar(120_000)]);
+        await using var service = new MarketDataService(exchange.Object);
+        var key = new CandleCacheKey("bybit", "BTC/USDT:USDT", "1m",
+            TradingEnvironment.Testnet, TradingMarket.UsdtFutures);
+        using var first = await service.SubscribeAsync(key, 1, TestToken);
+        using var second = await service.SubscribeAsync(key with { Environment = TradingEnvironment.Production }, 1, TestToken);
+        Assert.NotSame(first.Series, second.Series);
+        await service.LoadOlderAsync(key, 2, TestToken);
+        exchange.Verify(x => x.GetCandlestickDataAsync(key.Connection, key.Symbol, "1m", 1, It.IsAny<CancellationToken>()), Times.Once);
+        exchange.Verify(x => x.GetCandlesAsync(key.Connection, key.Symbol, "1m",
+            It.IsAny<DateTimeOffset?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+    }
+
     [Fact]
     public async Task CancellingInitialHistoryDoesNotCreateSubscription()
     {

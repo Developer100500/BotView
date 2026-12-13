@@ -29,8 +29,13 @@ internal static class CcxtTradingMapper
         var updatedAt = At(order.lastUpdateTimestamp ?? order.lastTradeTimestamp ?? order.timestamp)
             ?? DateTimeOffset.MinValue;
 
+        var trigger = Number(order.triggerPrice) ?? Number(order.stopLossPrice) ?? Number(order.takeProfitPrice);
+        var nativeType = order.info == null ? null : Text(order.info, "stopOrderType") ?? Text(order.info, "orderType");
+        var profit = nativeType is "TakeProfit" or "TAKE_PROFIT_MARKET" || order.takeProfitPrice.HasValue || order.type?.Contains("take_profit", StringComparison.OrdinalIgnoreCase) == true;
+        bool? kind = profit ? true : order.stopLossPrice.HasValue || nativeType is "StopLoss" or "STOP_MARKET" || type == OrderType.Stop ? false : null;
+
         return new OrderSnapshot(
-            new OrderReference(key, order.id ?? ""),
+            new OrderReference(key, order.id ?? "", trigger > 0 ? OrderCategory.Conditional : OrderCategory.Regular),
             order.clientOrderId,
             side,
             type,
@@ -44,7 +49,7 @@ internal static class CcxtTradingMapper
             updatedAt,
             StatusReason(order),
             GetPositionSide(order),
-            order.reduceOnly);
+            order.reduceOnly, trigger, kind);
     }
 
     /// <summary>Keeps a hedge leg. One-way markers (BOTH, position index 0, net) have no separate leg.</summary>

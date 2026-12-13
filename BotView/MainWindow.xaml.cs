@@ -36,6 +36,19 @@ namespace BotView
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Горячие клавиши"); }
         }
 
+        /// <summary>Opens common trading preferences from menu sender on click event e.</summary>
+        private void OpenTrailing(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var route = _viewModel.ChartKey;
+                var instrument = new TradingInstrument(route.Listing, route.Symbol, route.Symbol);
+                new Windows.InstrumentCommandSettingsWindow(App.BookCommands, route.Connection, instrument, true)
+                    { Owner = this }.ShowDialog();
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Трейлинг"); }
+        }
+
         /// <summary>Offers only supported MOEX boards; bonds remain catalog-only.</summary>
         private void CatalogContextMenu(object sender, MouseButtonEventArgs e)
         {
@@ -255,6 +268,18 @@ namespace BotView
             _viewModel.ShowMetricsRequested += OnShowMetricsRequested;
             _viewModel.ExportMetricsRequested += OnExportMetricsRequested;
             _viewModel.ErrorOccurred += OnErrorOccurred;
+            _viewModel.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(MainWindowViewModel.ChartRoute))
+                    UpdateBookOverlay();
+
+                if (args.PropertyName == nameof(MainWindowViewModel.SelectedExchange))
+                {
+                    ++_selectionVersion;
+                    MarketChoice.SelectedIndex = 0;
+                    QuikStatus.Text = "Свечи QUIK пока недоступны";
+                }
+            };
             _viewModel.SymbolChanged += OnSymbolChanged;
             _viewModel.PropertyChanged += (_, e) =>
             {
@@ -309,7 +334,7 @@ namespace BotView
 
             if (item?.DataContext is string symbol)
             {
-                _viewModel.SelectSearchResultCommand.Execute(symbol);
+                SelectPair(symbol, e);
                 e.Handled = true;
             }
         }
@@ -329,6 +354,11 @@ namespace BotView
             {
                 return;
             }
+
+            SelectPair(pair.Symbol, e);
+
+            if (e.Handled)
+                return;
 
             _favoriteDragStart = e.GetPosition(null);
             _draggedFavorite = pair;
@@ -432,7 +462,7 @@ namespace BotView
                 _viewModel.IsSearchDropdownOpen = false;
                 _viewModel.IsComparisonDropdownOpen = false;
                 new Windows.CoinInfoWindow(pair, App.CoinInfoProvider) { Owner = this }.Show();
-            }, OpenOrderBook);
+            }, (symbol, market) => OpenOrderBook(symbol, market, false, true));
 
             if (menu is null)
                 return;
@@ -455,67 +485,182 @@ namespace BotView
             menu.IsOpen = true;
         }
 
-        /// <summary>Opens one book per venue/pair/network and routes account windows through MainWindow's registry.</summary>
-        private async void OpenOrderBook(string symbol, TradingMarket market)
+        private CancellationTokenSource? _listingLoad;
+        private int _selectionVersion;
+        private Windows.OrderBookWindow? _linkedBook;
+
+        /// <summary>Links window only while its connection, market and symbol match the chart.</summary>
+        private void LinkBook(Windows.OrderBookWindow window)
+        {
+            _linkedBook = window;
+            UpdateBookOverlay();
+        }
+
+        /// <summary>Copies exact order and hover prices only from the linked book.</summary>
+        private void UpdateBookOverlay()
+        {
+            var key = _viewModel.ChartKey;
+
+            if (_linkedBook?.DataContext is OrderBookViewModel vm && vm.Exchange == key.Exchange &&
+                vm.Symbol == key.Symbol && vm.Environment == key.Environment && vm.Market == key.Market)
+            {
+                var ladder = _linkedBook.Ladder;
+                var hover = ladder.IsMouseOver ? ladder.PriceAt(Mouse.GetPosition(ladder)) : null;
+                chartView.SetBookPrices(hover, vm.OwnOrders.Where(o => !TradingAccountSession.Terminal(o.State))
+                    .Select(o => o.Trigger ?? o.Price).OfType<decimal>().Distinct().ToArray());
+            }
+            else
+                chartView.SetBookPrices(null, []);
+        }
+
+
+        /// <summary>Resolves the network of the active account on exchange.</summary>
+        private static TradingEnvironment Network(string exchange)
+        {
+            var settings = App.TradingAccounts.Load();
+            var id = settings.ActiveProfiles.GetValueOrDefault(exchange);
+
+            return settings.Profiles.FirstOrDefault(p => p.Id == id && p.Exchange == exchange)?.Environment
+                ?? TradingEnvironment.Production;
+        }
+
+        /// <summary>Changes the search market using the selector sender and selection event e.</summary>
+        private async void MarketChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_viewModel is null || MarketTabs is null)
+                return;
+
+            var version = ++_selectionVersion;
+            bool spot = MarketChoice.SelectedIndex == 0;
+            MarketTabs.SelectedIndex = 0;
+            Losers.IsEnabled = Gainers.IsEnabled = spot;
+            Losers.ToolTip = Gainers.ToolTip = spot ? null : "Лидеры фьючерсов недоступны";
+
+            try
+            {
+                await _viewModel.LoadMarketAsync(spot ? TradingMarket.CryptoSpot : TradingMarket.UsdtFutures,
+                    Network(_viewModel.SelectedExchange));
+            }
+            catch (Exception ex)
+            {
+                if (version == _selectionVersion && IsLoaded)
+                    MessageBox.Show(this, ex.Message, "Каталог недоступен");
+            }
+        }
+
+        /// <summary>Links a supported catalog row under pointer event e in grid sender.</summary>
+        private void CatalogPressed(object sender, MouseButtonEventArgs e)
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Control ||
+                FindAncestor<DataGridRow>(e.OriginalSource as DependencyObject)?.DataContext is not InstrumentCatalogRow row ||
+                row.ClassCode is not ("TQBR" or "SPBFUT"))
+                return;
+
+            e.Handled = true;
+            QuikStatus.Text = $"{row.ClassCode} · {row.Instrument.Symbol} · Свечи QUIK пока недоступны";
+            OpenQuikBook(row.Instrument);
+        }
+
+        /// <summary>Handles pointer event e on the mover button sender before its command fires.</summary>
+        private void MoverPressed(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is Button { DataContext: MarketMover mover })
+            {
+                SelectPair(mover.Symbol, e);
+                e.Handled = true;
+            }
+        }
+
+        /// <summary>Resolves symbol before selection and handles Ctrl in pointer event e before drag.</summary>
+        private void SelectPair(string symbol, MouseButtonEventArgs e)
+        {
+            bool link = Keyboard.Modifiers == ModifierKeys.Control;
+            e.Handled = link;
+            var market = MarketChoice.SelectedIndex == 1 ? TradingMarket.UsdtFutures : TradingMarket.CryptoSpot;
+            OpenOrderBook(symbol, market, true, link);
+        }
+
+        /// <summary>Resolves symbol on market once, then applies the chart and book flags independently.</summary>
+        private async void OpenOrderBook(string symbol, TradingMarket market, bool chart, bool book)
         {
             if (_viewModel.IsInstrumentCatalogMode)
                 return;
 
-            _viewModel.IsSearchDropdownOpen = false;
-            _viewModel.IsComparisonDropdownOpen = false;
-            var environment = TradingEnvironment.Production;
+            _listingLoad?.Cancel();
+            using var load = new CancellationTokenSource();
+            _listingLoad = load;
+            int version = ++_selectionVersion;
+            var exchange = _viewModel.SelectedExchange;
+            TradingEnvironment environment;
+            TradingInstrument listing;
 
             try
             {
-                var settings = App.TradingAccounts.Load();
-                var active = settings.Profiles.FirstOrDefault(p => p.Id == settings.ActiveProfiles.GetValueOrDefault(_viewModel.SelectedExchange));
-                environment = active?.Environment ?? environment;
-            }
-            catch (Exception) { }
+                environment = Network(exchange);
 
-            var exchange = _viewModel.SelectedExchange;
+                if (market == TradingMarket.CryptoSpot)
+                    symbol = symbol.Split(':')[0];
 
-            if (market == TradingMarket.UsdtFutures)
-            {
-                try
+                var candidates = await _viewModel.ListingsAsync(symbol, market, environment, load.Token);
+
+                if (version != _selectionVersion || !IsLoaded || exchange != _viewModel.SelectedExchange)
+                    return;
+
+                if (candidates.Length == 0)
                 {
-                    var profile = new TradingAccountProfile(Guid.NewGuid(), "Catalog", exchange, environment, TradingMarket.UsdtFutures);
-                    await using var service = TradingServiceFactory.CreateCryptoService(profile);
-                    var contracts = await service.FetchTradingPairsAsync(symbol);
-
-                    if (!this.IsLoaded)
-                    {
-                        return;
-                    }
-
-                    if (contracts.Count == 0)
-                    {
-                        MessageBox.Show(this, "No active USDT contracts are available for this pair on the selected network.");
-
-                        return;
-                    }
-
-                    var selection = new Windows.ContractSelectionWindow(contracts) { Owner = this };
-
-                    if (selection.ShowDialog() != true)
-                    {
-                        return;
-                    }
-
-                    symbol = selection.SelectedContract!;
-                }
-                catch (Exception)
-                {
-                    MessageBox.Show(this, "Could not load the futures catalog. Check the exchange and network.");
-
+                    MessageBox.Show(this, "Инструмент недоступен на выбранном рынке и в этой сети.");
                     return;
                 }
+
+                var preferred = candidates.SingleOrDefault(i => i.Symbol == symbol + ":USDT");
+
+                if (candidates.Length == 1 || (chart && preferred is not null))
+                    listing = preferred ?? candidates[0];
+                else
+                {
+                    var selection = new Windows.ContractSelectionWindow(candidates.Select(i => i.Symbol).ToArray()) { Owner = this };
+
+                    if (selection.ShowDialog() != true)
+                        return;
+
+                    listing = candidates.Single(i => i.Symbol == selection.SelectedContract);
+                }
+
+                symbol = listing.Symbol;
+
+                if (environment != Network(exchange) || version != _selectionVersion)
+                    return;
             }
+            catch (OperationCanceledException) when (load.IsCancellationRequested) { return; }
+            catch (Exception ex)
+            {
+                if (version == _selectionVersion && IsLoaded)
+                    MessageBox.Show(this, ex.Message, "Выбор инструмента");
+
+                return;
+            }
+
+            finally
+            {
+                if (_listingLoad == load)
+                    _listingLoad = null;
+            }
+
+            _viewModel.IsSearchDropdownOpen = false;
+            _viewModel.IsComparisonDropdownOpen = false;
+
+            if (chart)
+                _viewModel.SelectListing(symbol, market, environment);
+            if (!book)
+                return;
 
             var key = (Exchange: exchange, Symbol: symbol, Environment: environment, Market: market);
 
             if (_orderBooks.TryGetValue(key, out var existing))
             {
+                if (chart)
+                    LinkBook(existing);
+
                 if (existing.WindowState == WindowState.Minimized)
                     existing.WindowState = WindowState.Normal;
 
@@ -525,11 +670,28 @@ namespace BotView
             }
 
             var window = new Windows.OrderBookWindow(key.Exchange, symbol, App.OrderBookService, App.TradingSessions, environment, market,
-                (profile, instrument) => (_ordersWindows ??= new(this, App.TradingSessions)).Show(profile, instrument))
+                (profile, instrument) => (_ordersWindows ??= new(this, App.TradingSessions)).Show(profile, instrument), listing)
             { Owner = this };
             _orderBooks.Add(key, window);
+            window.Ladder.MouseMove += (_, _) => UpdateBookOverlay();
+            window.Ladder.MouseLeave += (_, _) => UpdateBookOverlay();
+            ((OrderBookViewModel)window.DataContext).PropertyChanged += (_, _) =>
+            {
+                if (window == _linkedBook)
+                    UpdateBookOverlay();
+            };
+
+            if (chart)
+                LinkBook(window);
+
             window.Closed += (_, _) =>
             {
+                if (_linkedBook == window)
+                {
+                    _linkedBook = null;
+                    UpdateBookOverlay();
+                }
+
                 _orderBooks.Remove(key);
                 _orderBookCleanup.RemoveAll(t => t.IsCompletedSuccessfully);
                 _orderBookCleanup.Add(window.CleanupTask);
@@ -675,6 +837,7 @@ namespace BotView
             {
                 _ordersWindows?.CloseAll();
 
+                _listingLoad?.Cancel();
                 foreach (var window in _orderBooks.Values.ToArray()) window.Close();
 
                 foreach (var window in _quikBooks.Values.ToArray()) window.Close();

@@ -9,7 +9,8 @@ public enum BookCommand
     ReversePosition, Interrupt, Protection, Trailing, StopOrder, CloseHeld, CloseOnce,
     FirstVolume, Level, SignalLevel, DeleteLevels, FastScroll, PriceStepWheel,
     IncreaseStep, DecreaseStep, DisplayUnits, Ruler, MarketData, AllMarketData,
-    ExpandBook, NextFuture, PreviousFuture
+    ExpandBook, NextFuture, PreviousFuture,
+    Center, Orders, Manual, CancelAll, Flatten, TakeProfit, StopLoss, HoldLong, HoldShort, TriggerEntry
 }
 
 public enum CommandGesture { Press, HoldClick, ClickOnce, HoldWheel, TwoPrices }
@@ -72,6 +73,7 @@ public sealed record InstrumentCommandSettings
     public ProtectionSettings StopLoss { get; init; } = new();
     public ProtectionSettings TakeProfit { get; init; } = new();
     public TrailingSettings Trailing { get; init; } = new();
+    public TrailingSettings ProfitTrailing { get; init; } = new();
     public StopEntrySettings Stop { get; init; } = new();
     public PositionSide ClosingSide { get; init; }
     public VolumeSource ClosingVolume { get; init; }
@@ -96,13 +98,18 @@ public sealed record InstrumentCommandSettings
 
 public sealed record InstrumentSettingsEntry(string Connection, InstrumentKey Instrument, InstrumentCommandSettings Settings);
 
-public sealed record BookCommandDocument(int Version, CommandBinding[] Bindings, InstrumentSettingsEntry[] Instruments);
+public sealed record BookCommandDocument(int Version, CommandBinding[] Bindings, InstrumentSettingsEntry[] Instruments)
+{
+    public TrailingSettings? GlobalStop { get; init; }
+    public TrailingSettings? GlobalProfit { get; init; }
+    public string[] Conflicts { get; init; } = [];
+}
 
 public sealed record CommandInvocation(BookCommand Command, string Connection, Guid? ProfileId,
     string? AccountId, InstrumentKey Instrument, InstrumentCommandSettings Settings, decimal? Volume,
     decimal? Price = null, decimal? EndPrice = null, MouseButton? Button = null, int? WheelDelta = null);
 
-public enum InvocationStatus { Stub }
+public enum InvocationStatus { Stub, Local, Pending, Unsupported }
 
 public sealed record CommandInvocationResult(InvocationStatus Status, CommandInvocation Invocation,
     string Message = "Заглушка: действие не выполнено");

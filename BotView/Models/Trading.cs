@@ -20,7 +20,7 @@ public sealed record LimitOrderRequest(InstrumentKey Instrument, OrderSide Side,
 
 /// <summary>Market order in native units, with no price or Post-only. Hedged comes from the session.</summary>
 public sealed record MarketOrderRequest(InstrumentKey Instrument, OrderSide Side, decimal Quantity,
-    bool ReduceOnly = false, PositionSide? PositionSide = null, bool? Hedged = null);
+    bool ReduceOnly = false, PositionSide? PositionSide = null, bool? Hedged = null, decimal? Trigger = null, bool TakeProfit = false);
 
 /// <summary>Exchange order identity is scoped by the bound account and full listing key.</summary>
 public enum OrderCategory { Regular, Conditional }
@@ -33,7 +33,7 @@ public sealed record OrderSnapshot(
     OrderReference Reference, string? ClientOrderId, OrderSide Side, OrderType Type, OrderState State,
     decimal Quantity, decimal? FilledQuantity, decimal? RemainingQuantity, decimal? Price,
     decimal? AverageFillPrice, DateTimeOffset? CreatedAt, DateTimeOffset UpdatedAt, string? StatusReason = null,
-    PositionSide? PositionSide = null, bool? ReduceOnly = null);
+    PositionSide? PositionSide = null, bool? ReduceOnly = null, decimal? Trigger = null, bool? TakeProfit = null);
 
 /// <summary>Sanitized application error. Never include raw provider responses or credentials.</summary>
 public sealed record TradingError(string Code, string Message);

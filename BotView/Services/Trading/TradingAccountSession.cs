@@ -2,8 +2,8 @@ using BotView.Models;
 
 namespace BotView.Services.Trading;
 
-/// <summary>Application-owned display state and private subscriptions for one profile. No trading recovery policy.</summary>
-public sealed class TradingAccountSession : IAsyncDisposable
+/// <summary>Owns private subscriptions, held entries and protection for one account profile.</summary>
+public sealed partial class TradingAccountSession : IAsyncDisposable
 {
     private readonly ITradingService _service;
     private readonly CancellationTokenSource _stop = new();
@@ -271,6 +271,9 @@ public sealed class TradingAccountSession : IAsyncDisposable
                 {
                     _positions[key] = positions;
                 }
+
+                if (_rules.ContainsKey(key))
+                    await ProtectAsync(key).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
             catch (Exception ex) { Report(ex); }
@@ -398,6 +401,94 @@ public sealed class TradingAccountSession : IAsyncDisposable
     /// <summary>Fetches and freezes the current list before the UI asks the user to confirm cancellation.</summary>
     public async Task<CancelBatch> PrepareCancelAllAsync(InstrumentKey key, CancellationToken ct = default) =>
         new(Account, key, (await _service.FetchOpenOrdersAsync(key, ct).ConfigureAwait(false)).Select(o => o.Reference).ToArray());
+
+    /// <summary>Freezes orders for key, uses confirm for limit-only command, and checks current before writes.</summary>
+    internal async Task<string> ExitAsync(InstrumentKey key, BookCommand command,
+        Func<string, bool> confirm, Func<bool> current)
+    {
+        if (!CanExecuteTrades || Account.Market is not (TradingMarket.UsdtFutures or TradingMarket.CryptoSpot))
+            return "Только чтение";
+
+        var token = _stop.Token;
+        var report = new List<string>();
+        bool limits = command == BookCommand.CancelLimits;
+        if (!limits)
+        {
+            await _protectionGate.WaitAsync(token);
+
+            try
+            {
+                _rules.TryRemove(key, out _);
+                _protectionStatus[key] = "";
+
+                foreach (var id in _levels.Keys.Where(i => i.Key == key).ToArray())
+                    _levels.Remove(id);
+            }
+            finally { _protectionGate.Release(); }
+        }
+
+        bool flatten = command == BookCommand.Flatten && Account.Market == TradingMarket.UsdtFutures;
+
+        try
+        {
+            var open = await _service.FetchOpenOrdersAsync(key, token);
+            var ids = open.Where(o => o.Reference.Instrument == key && !Terminal(o.State) &&
+                (!limits || o.Type == OrderType.Limit && o.Reference.Category == OrderCategory.Regular))
+                .Select(o => o.Reference).Distinct().ToArray();
+
+            if (limits && (ids.Length == 0 || !confirm(string.Join(", ", ids.Select(o => o.ExchangeOrderId)))))
+                return "Нет подтверждённых отмен";
+
+            foreach (var id in ids)
+            {
+                if (!current())
+                    return "Счёт изменился. Проверьте Orders.";
+
+                try { await CancelOrderAsync(id, token); }
+                catch (Exception) { report.Add($"Отмена {id.ExchangeOrderId} не подтверждена"); }
+            }
+        }
+        catch (Exception) { report.Add("Не удалось сверить заявки"); }
+
+        if (flatten && !await TakeOverHoldAsync(key, token))
+        {
+            report.Add("Запрошено завершение удержания. Проверьте остаток.");
+        }
+        else if (flatten && Hedged.HasValue)
+        {
+            var positions = await _service.FetchPositionsAsync(key, token);
+
+            foreach (var position in positions.Where(p => p.Instrument == key && p.Quantity > 0))
+            {
+                if (!current())
+                    return "Счёт изменился. Проверьте Orders.";
+
+                var side = position.Side == PositionSide.Long ? OrderSide.Sell : OrderSide.Buy;
+
+                try
+                {
+                    await CreateMarketOrderAsync(new MarketOrderRequest(key, side, position.Quantity,
+                        true, Hedged.Value ? position.Side : null), token);
+                }
+                catch (Exception) { report.Add($"Закрытие {position.Side} не подтверждено"); }
+            }
+        }
+        else if (command == BookCommand.Flatten)
+            report.Add("Закрытие недоступно. Проверьте позицию.");
+
+        var remaining = await _service.FetchOpenOrdersAsync(key, token);
+        report.Add($"Осталось заявок: {remaining.Count(o => o.Reference.Instrument == key && !Terminal(o.State))}");
+
+        if (!limits && Account.Market == TradingMarket.UsdtFutures)
+        {
+            var positions = await _service.FetchPositionsAsync(key, token);
+
+            foreach (var position in positions.Where(p => p.Instrument == key && p.Quantity > 0))
+                report.Add($"{position.Side} {position.Quantity} · Позиция без защиты, проверьте Orders");
+        }
+
+        return string.Join(" · ", report);
+    }
 
     /// <summary>Attempts each confirmed cancellation once and reports its independent result.</summary>
     public async Task<IReadOnlyList<string>> CancelBatchAsync(CancelBatch batch, CancellationToken ct = default)

@@ -115,7 +115,10 @@ public sealed class TradingServiceTests
         }
         else
         {
-            Assert.Equal(true, native.Parameters["reduceOnly"]);
+            if (venue == "binance" && market)
+                Assert.DoesNotContain("reduceOnly", native.Parameters.Keys);
+            else
+                Assert.Equal(true, native.Parameters["reduceOnly"]);
 
             if (venue == "binance")
                 Assert.Equal("SHORT", native.Parameters["positionSide"]);

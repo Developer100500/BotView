@@ -9,6 +9,43 @@ namespace BotView.Tests;
 
 public sealed class SelectionCancellationTests
 {
+    /// <summary>Verifies exact expiry, network, repeated selection and timeframe preservation with fake candles.</summary>
+    [Fact]
+    public async Task LinkedSelectionKeepsTheExactContract()
+    {
+        var exchange = new Mock<IExchangeService>();
+        var ct = TestContext.Current.CancellationToken;
+        exchange.Setup(x => x.GetAvailableSymbolsAsync("binance", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["BTC/USDT"]);
+        var dated = new CandleCacheKey("binance", "BTC/USDT:USDT-271231", "1m",
+            TradingEnvironment.Testnet, TradingMarket.UsdtFutures);
+        var perpetual = dated with { Symbol = "BTC/USDT:USDT" };
+        exchange.Setup(x => x.GetInstrumentsAsync(dated.Connection, ct)).ReturnsAsync([
+            new TradingInstrument(dated.Listing, dated.Symbol, "Dated"),
+            new TradingInstrument(perpetual.Listing, perpetual.Symbol, "Perpetual")]);
+        var market = new Mock<IMarketDataService>();
+        var requests = new List<CandleCacheKey>();
+        market.Setup(x => x.SubscribeAsync(It.IsAny<CandleCacheKey>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((CandleCacheKey key, int _, CancellationToken _) =>
+            {
+                requests.Add(key);
+                var subscription = new Mock<IMarketDataSubscription>();
+                subscription.SetupGet(x => x.Key).Returns(key);
+                subscription.SetupGet(x => x.Series).Returns(new CandleSeries());
+                return subscription.Object;
+            });
+        using var vm = new MainWindowViewModel(new DatabaseService(), new Mock<IDataProvider>().Object,
+            exchange.Object, market.Object, new MetricsController(exchange.Object));
+        await vm.StartAsync();
+        Assert.Equal(2, (await vm.ListingsAsync("BTC/USDT", dated.Market, dated.Environment, ct)).Length);
+        var listing = Assert.Single(await vm.ListingsAsync(dated.Symbol, dated.Market, dated.Environment, ct));
+        vm.SelectListing(listing.Symbol, dated.Market, dated.Environment);
+        vm.SelectListing(listing.Symbol, dated.Market, dated.Environment);
+        Assert.Equal(2, requests.Count);
+        vm.SelectedTimeframe = "1m";
+        Assert.Equal(dated, requests.Last());
+    }
+
     [Fact]
     public async Task ChangingExchangeReleasesDisplayedSeriesBeforeMarketsFinishLoading()
     {

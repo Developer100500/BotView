@@ -126,7 +126,7 @@ public sealed class CandleDataFlowTests
     }
 
     [Fact]
-    public async Task FailedSubscriptionPublishesDemoSeriesWithTheRequestedTimeframe()
+    public async Task FailedSubscriptionLeavesChartEmptyAndReportsTheRoute()
     {
         var exchange = new Mock<IExchangeService>();
         exchange.Setup(x => x.GetAvailableSymbolsAsync("binance", It.IsAny<CancellationToken>()))
@@ -136,27 +136,15 @@ public sealed class CandleDataFlowTests
             .ThrowsAsync(new InvalidOperationException("Offline"));
         using var viewModel = new MainWindowViewModel(new DatabaseService(), new DataProvider(),
             exchange.Object, marketData.Object, new MetricsController(exchange.Object));
-        ICandleSeriesReader? published = null;
-        string? publishedTimeframe = null;
-        bool? useLiveLayout = null;
-        viewModel.ChartSeriesReady += (series, timeframe, live, _) =>
-        {
-            published = series;
-            publishedTimeframe = timeframe;
-            useLiveLayout = live;
-        };
+        string? failure = null;
+        viewModel.ErrorOccurred += (_, text) => failure = text;
+        viewModel.ChartSeriesReady += (_, _, _, _) => Assert.Fail("Unexpected synthetic series");
 
         await viewModel.StartAsync();
 
-        Assert.Same(viewModel.CurrentSeries, published);
-        Assert.NotNull(published);
-        Assert.Equal(viewModel.SelectedTimeframe, publishedTimeframe);
-        Assert.False(useLiveLayout);
-        var snapshot = published.GetSnapshot();
-        var definition = MarketCatalog.GetTimeframe(publishedTimeframe!);
-
-        Assert.Equal(definition.DemoCandleCount, snapshot.Count);
-        Assert.Equal((long)definition.Duration.TotalMilliseconds, snapshot[1].Timestamp - snapshot[0].Timestamp);
+        Assert.Null(viewModel.CurrentSeries);
+        Assert.Contains("Offline", failure);
+        Assert.Contains(viewModel.SelectedSymbol, failure);
     }
 
     [Fact]

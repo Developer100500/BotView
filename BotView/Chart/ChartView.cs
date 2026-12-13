@@ -169,8 +169,46 @@ public class ChartView : FrameworkElement
     {
         var watch = Stopwatch.StartNew();
         base.OnRender(context);
-        renderer.Render(context, Controller.PrepareRenderFrame());
+        var frame = Controller.PrepareRenderFrame();
+        renderer.Render(context, frame);
+
+        if (frame.Candles.Count > 0)
+        {
+            foreach (var price in _orderPrices)
+                DrawBookPrice(context, frame, price, Brushes.DarkOrange);
+
+            if (_hoverPrice is { } hover)
+                DrawBookPrice(context, frame, hover, Brushes.Teal);
+        }
         LastRenderTimeMs = watch.Elapsed.TotalMilliseconds;
+    }
+
+    private decimal? _hoverPrice;
+    private decimal[] _orderPrices = [];
+
+    /// <summary>Updates hover and order prices for the linked listing without changing the viewport.</summary>
+    internal void SetBookPrices(decimal? hover, decimal[] prices)
+    {
+        if (_hoverPrice == hover && _orderPrices.SequenceEqual(prices))
+            return;
+
+        _hoverPrice = hover;
+        _orderPrices = prices;
+        InvalidateVisual();
+    }
+
+    /// <summary>Draws price on the axis of frame with brush in the supplied context.</summary>
+    private void DrawBookPrice(DrawingContext context, ChartRenderFrame frame, decimal price, Brush brush)
+    {
+        if ((double)price < frame.Viewport.minPrice || (double)price > frame.Viewport.maxPrice)
+            return;
+
+        var y = frame.Transform.PriceToViewY((double)price);
+        var label = new FormattedText(price.ToString("G29"), System.Globalization.CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight, new Typeface("Consolas"), 12, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        var x = Math.Min(frame.ScaleX, ActualWidth - label.Width - 6);
+        context.DrawRectangle(brush, null, new Rect(x, y - 9, label.Width + 6, 18));
+        context.DrawText(label, new Point(x + 3, y - 8));
     }
 
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)

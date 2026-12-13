@@ -13,6 +13,301 @@ namespace BotView.Tests;
 
 public sealed class OrderBookInteractionTests
 {
+    /// <summary>Checks hover distances and exact click prices for the supplied grouping multiplier.</summary>
+    [Theory]
+    [InlineData(20)]
+    [InlineData(50)]
+    [InlineData(100)]
+    public async Task HoverUsesRawQuotesAndPreservesRowPrice(int multiplier)
+    {
+        await using var fixture = new Fixture();
+        await fixture.ReadyAsync();
+        var book = fixture.Book;
+        book.Multiplier = multiplier;
+        Assert.Equal(multiplier, book.Multiplier);
+        var rows = book.GetRows(30);
+        var ask = rows.Single(r => r.Price == 101m);
+
+        Assert.Equal("+0.969709%", book.HoverPercent(ask));
+        Assert.Equal("-1.00%", book.HoverPercent(rows.Single(r => r.Price == 99m)));
+        Assert.Equal("0.00%", book.HoverPercent(rows.Single(r => r.Price == 100m)));
+        await book.ClickLevelAsync(ask);
+        Assert.Equal(101m, decimal.Parse(book.PriceText, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Empty(fixture.Sent);
+    }
+
+    /// <summary>Checks one close per hedge leg and no mutation for another instrument.</summary>
+    [Fact]
+    public async Task EscapeClosesOnlyTheSelectedContract()
+    {
+        await using var fixture = new Fixture(true);
+        await fixture.ReadyAsync();
+        var key = fixture.Key;
+        var session = await fixture.Manager.GetAsync(fixture.Profile.Id, TestContext.Current.CancellationToken);
+        var requests = new List<MarketOrderRequest>();
+        fixture.Adapter.Setup(s => s.FetchPositionsAsync(key, It.IsAny<CancellationToken>())).ReturnsAsync([
+            new PositionSnapshot(key, PositionSide.Long, 5, QuantityUnit.Contracts),
+            new PositionSnapshot(key, PositionSide.Short, 4, QuantityUnit.Contracts),
+            new PositionSnapshot(key with { SecurityId = "ETH/USDT:USDT" }, PositionSide.Short, 20, QuantityUnit.Contracts)]);
+        fixture.Adapter.Setup(s => s.CreateMarketOrderAsync(It.IsAny<MarketOrderRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((MarketOrderRequest request, CancellationToken _) =>
+            {
+                requests.Add(request);
+                return fixture.Order() with { State = OrderState.Filled };
+            });
+
+        await session.ExitAsync(key, BookCommand.CancelAll, _ => true, () => true);
+        Assert.Empty(requests);
+        var report = await session.ExitAsync(key, BookCommand.Flatten, _ => true, () => true);
+        Assert.Contains("Long 5", report);
+        Assert.Equal(2, requests.Count);
+        Assert.All(requests, r => Assert.True(r.Instrument == key && r.ReduceOnly));
+        Assert.Contains(requests, r => r.Quantity == 5 && r.Side == OrderSide.Sell && r.PositionSide == PositionSide.Long);
+        Assert.Contains(requests, r => r.Quantity == 4 && r.Side == OrderSide.Buy && r.PositionSide == PositionSide.Short);
+    }
+
+    /// <summary>Opens and disposes twenty isolated views and checks the compact height and subscription count.</summary>
+    [Fact]
+    public void RepeatedBooksReleaseDepth()
+    {
+        OnSta(() =>
+        {
+            var subscription = new Mock<IOrderBookSubscription>();
+            subscription.SetupGet(s => s.Current).Returns(new OrderBookUpdate(Book(), OrderBookConnection.Live, "Connected"));
+            subscription.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
+            var feed = new Mock<IOrderBookService>();
+            feed.Setup(s => s.SubscribeAsync("binance", "BTC/USDT", TradingEnvironment.Production, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(subscription.Object);
+
+            for (var i = 0; i < 20; i++)
+            {
+                var window = new OrderBookWindow("binance", "BTC/USDT", feed.Object);
+                var vm = (OrderBookViewModel)window.DataContext;
+                vm.StartAsync().GetAwaiter().GetResult();
+                vm.Refresh();
+                var content = (FrameworkElement)window.Content;
+                content.Measure(new Size(290, 760));
+                content.Arrange(new Rect(0, 0, 290, 760));
+                content.UpdateLayout();
+                var ladder = (OrderBookLadderControl)window.FindName("Ladder");
+                Assert.True(ladder.ActualHeight >= 38 * OrderBookLadderControl.RowHeight);
+                window.Close();
+                window.CleanupTask.GetAwaiter().GetResult();
+            }
+
+            subscription.Verify(s => s.DisposeAsync(), Times.Exactly(20));
+        });
+    }
+
+    /// <summary>Exercises the shared draft, empty preset blocking and ungrouped best bid on a fake connection.</summary>
+    [Fact]
+    public async Task QuickEntryHonorsSlotAndArming()
+    {
+        await using var fixture = new Fixture();
+        await fixture.ReadyAsync();
+        var book = fixture.Book;
+        var settings = new InstrumentCommandSettings { Quantities = [2, null, null, null, 5] };
+        var command = new CommandInvocation(BookCommand.BestBuy, book.ConnectionId, fixture.Profile.Id,
+            "Fake", fixture.Key, settings, 2);
+        book.ApplySlot(settings);
+        await book.QuickAsync(command, _ => false);
+        Assert.Empty(fixture.Sent);
+        book.MouseTrading = true;
+        book.Multiplier = 10;
+        await book.QuickAsync(command, _ => false);
+        Assert.Equal(2, Assert.Single(fixture.Sent).Quantity);
+        Assert.Equal(fixture.Update.Snapshot!.BestBid, fixture.Sent[0].Price);
+        book.ApplySlot(settings with { SelectedVolume = 4 });
+        Assert.Equal("5", book.AmountText);
+        book.ApplySlot(settings with { SelectedVolume = 1 });
+        Assert.Empty(book.AmountText);
+        await book.QuickAsync(command, _ => false);
+        Assert.Single(fixture.Sent);
+    }
+
+    /// <summary>Checks that an early release closes only the confirmed fill and a repeat cannot reopen.</summary>
+    [Fact]
+    public async Task HoldWaitsForFinalPartialFill()
+    {
+        await using var fixture = new Fixture(true);
+        await fixture.ReadyAsync();
+        var session = await fixture.Manager.GetAsync(fixture.Profile.Id, TestContext.Current.CancellationToken);
+        var pending = new TaskCompletionSource<OrderSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new List<MarketOrderRequest>();
+        fixture.Adapter.Setup(s => s.CreateMarketOrderAsync(It.IsAny<MarketOrderRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((MarketOrderRequest request, CancellationToken _) =>
+            {
+                requests.Add(request);
+                return request.ReduceOnly ? Task.FromResult(fixture.Order() with
+                {
+                    State = OrderState.Filled, FilledQuantity = request.Quantity
+                }) : pending.Task;
+            });
+        var entry = new MarketOrderRequest(fixture.Key, OrderSide.Buy, 5, false, PositionSide.Long);
+        var hold = session.HoldAsync(entry);
+        await session.HoldAsync(entry);
+        session.Release(fixture.Key);
+        session.Release(fixture.Key);
+        Assert.Single(requests);
+        fixture.Adapter.Setup(s => s.FetchPositionsAsync(fixture.Key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PositionSnapshot(fixture.Key, PositionSide.Long, 2, QuantityUnit.Contracts)]);
+        pending.SetResult(fixture.Order() with { State = OrderState.Canceled, FilledQuantity = 2 });
+        await hold.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, requests.Count);
+        Assert.True(requests[1].ReduceOnly);
+        Assert.Equal(2, requests[1].Quantity);
+        Assert.Equal(OrderSide.Sell, requests[1].Side);
+    }
+
+    /// <summary>Simulates activation, a read outage, a new extreme and one retracement exit for leg.</summary>
+    [Theory]
+    [InlineData(PositionSide.Long)]
+    [InlineData(PositionSide.Short)]
+    public async Task TrailingProfitWaitsForRetreat(PositionSide leg)
+    {
+        await using var fixture = new Fixture(true);
+        await fixture.ReadyAsync();
+        var key = fixture.Key;
+        var session = await fixture.Manager.GetAsync(fixture.Profile.Id, TestContext.Current.CancellationToken);
+        var direction = leg == PositionSide.Long ? 1 : -1;
+        decimal last = 100;
+        var exits = new List<MarketOrderRequest>();
+        fixture.Adapter.Setup(s => s.FetchLastAsync(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => last == 0 ? throw new IOException("offline") : last);
+        fixture.Adapter.Setup(s => s.FetchInstrumentAsync(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TradingInstrument(key, key.SecurityId, "BTC", PriceStep: 1));
+        fixture.Adapter.Setup(s => s.FetchPositionsAsync(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PositionSnapshot(key, leg, 3, QuantityUnit.Contracts, 100)]);
+        fixture.Adapter.Setup(s => s.CreateMarketOrderAsync(It.IsAny<MarketOrderRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((MarketOrderRequest request, CancellationToken _) =>
+            {
+                exits.Add(request);
+                return fixture.Order() with { State = OrderState.Filled, FilledQuantity = 3 };
+            });
+
+        session.ArmProtection(key, new InstrumentCommandSettings
+        {
+            ProfitTrailing = new TrailingSettings { Enabled = true, Distance = 3 }
+        });
+        await session.ProtectAsync(key, (leg, true, 100 + direction * 10));
+        last = 100 + direction * 10;
+        await session.ProtectAsync(key);
+        last = 0;
+        Assert.Contains("приостановлено", await session.ProtectAsync(key));
+        last = 100 + direction * 15;
+        await session.ProtectAsync(key);
+        Assert.Empty(exits);
+        last = 100 + direction * 12;
+        await session.ProtectAsync(key);
+        await session.ProtectAsync(key);
+        var exit = Assert.Single(exits);
+        Assert.Null(exit.Trigger);
+        Assert.True(exit.ReduceOnly);
+        Assert.Equal(leg, exit.PositionSide);
+        Assert.Equal(leg == PositionSide.Long ? OrderSide.Sell : OrderSide.Buy, exit.Side);
+    }
+
+    /// <summary>Checks full-leg protection replacement, idempotence and cancellation with no automatic rearm.</summary>
+    [Fact]
+    public async Task ProtectionReplacesOnlyChangedLevel()
+    {
+        await using var fixture = new Fixture(true);
+        await fixture.ReadyAsync();
+        var key = fixture.Key;
+        var session = await fixture.Manager.GetAsync(fixture.Profile.Id, TestContext.Current.CancellationToken);
+        var open = new List<OrderSnapshot>();
+        var requests = new List<MarketOrderRequest>();
+        fixture.Adapter.Setup(s => s.FetchLastAsync(key, It.IsAny<CancellationToken>())).ReturnsAsync(100m);
+        fixture.Adapter.Setup(s => s.FetchInstrumentAsync(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TradingInstrument(key, key.SecurityId, "BTC", PriceStep: 1));
+        fixture.Adapter.Setup(s => s.FetchPositionsAsync(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PositionSnapshot(key, PositionSide.Long, 3, QuantityUnit.Contracts, 100)]);
+        fixture.Adapter.Setup(s => s.FetchOpenOrdersAsync(key, It.IsAny<CancellationToken>())).ReturnsAsync(() => open.ToArray());
+        fixture.Adapter.Setup(s => s.CreateMarketOrderAsync(It.IsAny<MarketOrderRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((MarketOrderRequest r, CancellationToken _) =>
+            {
+                requests.Add(r);
+                var order = fixture.Order() with
+                {
+                    Reference = new OrderReference(key, requests.Count.ToString(), OrderCategory.Conditional),
+                    Quantity = r.Quantity, PositionSide = r.PositionSide, Side = r.Side, Trigger = r.Trigger,
+                    TakeProfit = r.TakeProfit, ReduceOnly = r.ReduceOnly
+                };
+                open.Add(order);
+                return order;
+            });
+        fixture.Adapter.Setup(s => s.CancelOrderAsync(It.IsAny<OrderReference>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((OrderReference id, CancellationToken _) =>
+            {
+                open.RemoveAll(o => o.Reference == id);
+                return fixture.Order() with { Reference = id, State = OrderState.Canceled };
+            });
+        session.ArmProtection(key, new InstrumentCommandSettings());
+        await session.ProtectAsync(key, (PositionSide.Long, true, 110));
+        await session.ProtectAsync(key, (PositionSide.Long, false, 90));
+        await session.ProtectAsync(key, (PositionSide.Long, true, 120));
+        await session.ProtectAsync(key);
+        Assert.Equal(3, requests.Count);
+        Assert.All(requests, r => Assert.True(r.Quantity == 3 && r.ReduceOnly));
+        Assert.Equal(new decimal?[] { 90, 120 }, open.Select(o => o.Trigger));
+        await session.ExitAsync(key, BookCommand.CancelAll, _ => true, () => true);
+        await session.ProtectAsync(key);
+        Assert.Empty(open);
+        Assert.Equal(3, requests.Count);
+    }
+
+    /// <summary>Measures the same 280 by 640 ladder with a deterministic fake snapshot sequence on STA.</summary>
+    [Fact]
+    public void MeasureVisibleLadder()
+    {
+        if (Environment.GetEnvironmentVariable("BOTVIEW_BENCHMARK") is not { Length: > 0 } output)
+            return;
+
+        OnSta(() =>
+        {
+            var subscription = new Mock<IOrderBookSubscription>();
+            var updates = Enumerable.Range(0, 64).Select(i => new OrderBookUpdate(Book() with
+            {
+                Bids = [new OrderBookLevel(100, i + 1)],
+                Asks = [new OrderBookLevel(100.03m, 65 - i)]
+            }, OrderBookConnection.Live, "Connected")).ToArray();
+            int frame = 0;
+            subscription.SetupGet(s => s.Current).Returns(() => updates[frame % updates.Length]);
+            var feed = new Mock<IOrderBookService>();
+            feed.Setup(s => s.SubscribeAsync("binance", "BTC/USDT", TradingEnvironment.Production, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(subscription.Object);
+            var vm = new OrderBookViewModel("binance", "BTC/USDT", feed.Object);
+            vm.StartAsync().GetAwaiter().GetResult();
+            var ladder = new OrderBookLadderControl { DataContext = vm };
+            ladder.Measure(new Size(280, 640));
+            ladder.Arrange(new Rect(0, 0, 280, 640));
+            var bitmap = new RenderTargetBitmap(280, 640, 96, 96, PixelFormats.Pbgra32);
+            var timer = new System.Diagnostics.Stopwatch();
+            long start = 0;
+
+            for (; frame < 320; frame++)
+            {
+                if (frame == 64)
+                {
+                    start = GC.GetAllocatedBytesForCurrentThread();
+                    timer.Start();
+                }
+
+                vm.Refresh();
+                ladder.InvalidateVisual();
+                ladder.UpdateLayout();
+                bitmap.Render(ladder);
+                bitmap.Clear();
+            }
+
+            timer.Stop();
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            File.AppendAllText(output, $"{timer.Elapsed.TotalMilliseconds / 256:F3} ms, {bytes / 256} bytes/frame\n");
+            vm.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        });
+    }
+
     /// <summary>Checks both sides and every kind of empty depth without contacting an exchange.</summary>
     [Theory]
     [InlineData(OrderBookSide.Bid, true, 0)]
@@ -251,25 +546,25 @@ public sealed class OrderBookInteractionTests
 
     /// <summary>Market cannot arm mouse trading; account changes and reconnects retain the explicit choice.</summary>
     [Fact]
-    public async Task ModePersistsAcrossAccountChangesButNotMarket()
+    public async Task ModeDisarmsOnAccountOrOrderTypeChange()
     {
         await using var fixture = new Fixture();
         await fixture.ReadyAsync();
         fixture.Book.MouseTrading = true;
         fixture.Book.SelectedAccount = null;
 
-        Assert.True(fixture.Book.MouseTrading);
+        Assert.False(fixture.Book.MouseTrading);
         fixture.Book.SelectedAccount = fixture.Profile;
         await fixture.ReadyAsync();
 
-        Assert.True(fixture.Book.MouseTrading);
+        Assert.False(fixture.Book.MouseTrading);
 
         using (var keys = new AccountCredentials("replacement", "fake")) fixture.Keys.Write(fixture.Profile.Id, keys);
 
         fixture.Book.Refresh();
         await fixture.ReadyAsync();
 
-        Assert.True(fixture.Book.MouseTrading);
+        Assert.False(fixture.Book.MouseTrading);
         fixture.Book.SelectedOrderType = OrderType.Market;
 
         Assert.False(fixture.Book.MouseTrading);
