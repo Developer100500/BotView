@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using NativeCandle = QuikSharp.DataStructures.Candle;
 
 namespace BotView.Services.Integrations.Quik;
@@ -66,4 +67,35 @@ internal static class QuikBridge
         TimeSpan timeout, CancellationToken ct) =>
         client.Trading.GetParamEx2(key.Board, key.SecurityId, FormattableString.Invariant($"BV1~RELEASE~{interval}"))
             .WaitAsync(timeout, ct);
+
+    private sealed record FuturesHolding(string Security, decimal Quantity, decimal AveragePrice);
+
+    /// <summary>Reads the futures holdings table for one firm and trading account.</summary>
+    internal static async Task<IReadOnlyList<PositionSnapshot>> FuturesPositionsAsync(QuikSharp.Quik client,
+        QuikAccountOptions route, TimeSpan timeout, CancellationToken ct)
+    {
+        if (route.FirmId.IndexOfAny(['~', '|']) >= 0 || route.TradeAccount.IndexOfAny(['~', '|']) >= 0)
+            throw new InvalidOperationException("QUIK: неверные реквизиты счёта для чтения позиций.");
+
+        var request = $"BV1~FUTURES_HOLDINGS~{route.FirmId}~{route.TradeAccount}";
+        var response = await client.Trading.GetParamEx2("SPBFUT", "ACCOUNT", request).WaitAsync(timeout, ct).ConfigureAwait(false);
+
+        return ParseFuturesPositions(response?.ParamValue);
+    }
+
+    /// <summary>Converts signed native holdings without treating an unsupported response as an empty portfolio.</summary>
+    internal static IReadOnlyList<PositionSnapshot> ParseFuturesPositions(string? payload)
+    {
+        if (payload is null || !payload.StartsWith("[", StringComparison.Ordinal))
+            throw new TradingServiceException(new TradingError("QuikBridgeUpdate",
+                "Для списка фьючерсных позиций обновите и перезапустите BotViewQuik.lua."));
+
+        var holdings = JsonSerializer.Deserialize<FuturesHolding[]>(payload)
+            ?? throw new InvalidOperationException("QUIK вернул неверный список фьючерсных позиций.");
+
+        return holdings.Where(holding => holding.Quantity != 0 && !string.IsNullOrWhiteSpace(holding.Security))
+            .Select(holding => new PositionSnapshot(MoexMarkets.Key("SPBFUT", holding.Security),
+                holding.Quantity > 0 ? PositionSide.Long : PositionSide.Short, Math.Abs(holding.Quantity),
+                QuantityUnit.Contracts, holding.AveragePrice > 0 ? holding.AveragePrice : null, Hedged: false)).ToArray();
+    }
 }

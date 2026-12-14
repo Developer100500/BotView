@@ -39,7 +39,7 @@ internal sealed class QuikMarketDataProvider(QuikConnectionOptions options)
                 {
                     for (int attempt = 0; attempt < 4 && batch.Length == 0; attempt++)
                     {
-                        await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
+                        await Task.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
                         batch = await ReadPageAsync(client, key, interval, count, before, ct).ConfigureAwait(false);
                     }
                 }

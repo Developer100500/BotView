@@ -34,6 +34,11 @@ internal sealed class QuikOrderEventBuffer
 
     /// <summary>Merges only callbacks received after the read began, with account and listing isolation.</summary>
     internal IReadOnlyList<OrderSnapshot> Merge(QuikAccountOptions route, InstrumentKey instrument,
+        IEnumerable<OrderSnapshot> snapshot, long started) =>
+        Merge(route, reference => reference.Instrument == instrument, snapshot, started);
+
+    /// <summary>Merges callbacks across the permitted listings of the bound account.</summary>
+    internal IReadOnlyList<OrderSnapshot> Merge(QuikAccountOptions route, Func<OrderReference, bool> includes,
         IEnumerable<OrderSnapshot> snapshot, long started)
     {
         var result = snapshot.ToDictionary(o => o.Reference);
@@ -42,7 +47,7 @@ internal sealed class QuikOrderEventBuffer
         {
             foreach (var pair in _events.Where(p => (p.Value.Version > started || TradingAccountSession.Terminal(p.Value.Order.State)) && p.Key.Account == route.TradeAccount &&
                 p.Key.Client == route.ClientCode && (p.Key.Firm is null || p.Key.Firm == route.FirmId) &&
-                p.Key.Reference.Instrument == instrument))
+                includes(p.Key.Reference)))
                 result[pair.Key.Reference] = pair.Value.Order;
         }
 

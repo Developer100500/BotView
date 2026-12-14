@@ -205,7 +205,7 @@ public sealed class BookCommandController
         MouseButton? button = null, int? wheel = null)
     {
         var account = _account();
-        var volume = (Settings.Monetary ? Settings.Budgets : Settings.Quantities)[Settings.SelectedVolume];
+        var volume = Settings.GetVolume();
         LastResult = _handler.Invoke(new(command, Connection, account.Profile, account.Account, Instrument,
             Settings.Copy(), volume, price, endPrice, button, wheel));
         Changed?.Invoke();

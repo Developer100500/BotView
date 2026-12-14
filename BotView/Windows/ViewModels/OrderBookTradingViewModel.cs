@@ -9,6 +9,8 @@ public sealed partial class OrderBookViewModel
     private TradingSessionManager? _tradingManager;
     private TradingAccountSession? _trading;
     private TradingAccountProfile? _selectedAccount;
+    private readonly BotView.Configuration.QuikConnectionOptions? _quikOptions;
+    private bool _terminalAccount;
 
     /// <summary>True while an order or leverage request is awaiting the exchange, blocking edits and a second submit.</summary>
     private bool _tradeBusy;
@@ -167,10 +169,13 @@ public sealed partial class OrderBookViewModel
     public bool IsTradeEditable => !_tradeBusy && !_bindingAccount;
 
     public bool CanSelectMouseTrading => !_disposed && IsLimitOrder && !_tradeBusy &&
-        (!IsQuik || _trading?.CanExecuteTrades == true);
+        (!IsQuik || !_bindingAccount && _accountBindingError is null &&
+            _trading is { CanExecuteTrades: true, Current.Connected: true });
 
     public bool ShowCryptoFutures => IsFutures && !IsQuik;
     public bool ShowPostOnly => !IsQuik;
+    public bool ShowAccountSelector => !UsesQuikTerminal;
+    private bool UsesQuikTerminal => IsQuik && _quikOptions?.ConnectionId == ConnectionId;
     public RelayCommand AuthorizeQuikCommand { get; private set; } = null!;
     public string AuthorizeQuikText => _trading?.CanExecuteTrades == true ? "Отключить торговлю" : "Разрешить торговлю QUIK";
     public string QuikConnectionText => IsQuik ? ConnectionId : "";
@@ -196,6 +201,7 @@ public sealed partial class OrderBookViewModel
             else
             {
                 await session.AuthorizeTradingAsync(true, _stop.Token, TradingInstrument);
+                _accountBindingError = null;
                 _tradeStatus = $"Счёт и класс {TradingInstrument.Board} сверены. Торговля разрешена.";
             }
         }
@@ -234,7 +240,8 @@ public sealed partial class OrderBookViewModel
     }
 
     public string AccountStatus => _bindingAccount ? "Connecting account…"
-        : _accountBindingError ?? _trading?.Current.Message ?? "Select an account with API keys.";
+        : _accountBindingError ?? _trading?.Current.Message ?? (UsesQuikTerminal
+            ? "Ожидание торговых реквизитов QUIK." : "Select an account with API keys.");
 
     public string AccountConnectionText
     {
@@ -316,7 +323,7 @@ public sealed partial class OrderBookViewModel
         get => _selectedAccount;
         set
         {
-            if (_tradeBusy || value?.Id == _selectedAccount?.Id)
+            if (UsesQuikTerminal || _tradeBusy || value?.Id == _selectedAccount?.Id)
                 return;
 
             _selectedAccount = value;
@@ -461,7 +468,8 @@ public sealed partial class OrderBookViewModel
         if (_accountBindingError is not null)
             return _accountBindingError;
         if (_tradingManager is null || _selectedAccount is null || _trading is null)
-            return IsQuik ? "Выберите торговый счёт QUIK." : "Select an account with API keys.";
+            return UsesQuikTerminal ? "QUIK ещё не подтвердил торговый счёт."
+                : IsQuik ? "Выберите торговый счёт QUIK." : "Select an account with API keys.";
         if (_managerRevision != _tradingManager.Revision)
             return "Account settings changed. Wait for the account to reconnect.";
         if (!_trading.Current.Connected)
@@ -589,7 +597,8 @@ public sealed partial class OrderBookViewModel
         _tradingManager = manager;
         Environment = environment;
         ApplyLeverageCommand = new RelayCommand(_ => ApplyLeverageAsync(), _ => CanApplyLeverage);
-        ReconnectCommand = new RelayCommand(_ => BindAccountAsync(), _ => !_tradeBusy && !_bindingAccount && SelectedAccount is not null);
+        ReconnectCommand = new RelayCommand(_ => BindAccountAsync(), _ => !_tradeBusy && !_bindingAccount &&
+            (UsesQuikTerminal || SelectedAccount is not null));
         AuthorizeQuikCommand = new RelayCommand(_ => ToggleQuikTradingAsync(),
             _ => IsQuik && IsTradeEditable && _trading is { CanAuthorizeTrading: true, Current.Connected: true });
         ReloadAccounts();
@@ -614,7 +623,13 @@ public sealed partial class OrderBookViewModel
 
             _selectedAccount = Accounts.FirstOrDefault(p => p.Id == oldId)
                 ?? Accounts.FirstOrDefault(p => p.Id == settings.ActiveProfiles.GetValueOrDefault(Exchange));
+            _terminalAccount = false;
             _bindTask = BindAccountAsync(preserveTradeStatus: oldId is not null);
+        }
+        catch (Exception) when (UsesQuikTerminal)
+        {
+            _selectedAccount = null;
+            _bindTask = BindAccountAsync();
         }
         catch (Exception) { _accountBindingError = "Could not load trading account profiles."; }
     }
@@ -625,7 +640,7 @@ public sealed partial class OrderBookViewModel
         ReleaseHold();
         _trading?.DisarmAutomatic(TradingInstrument);
 
-        if (IsQuik && _trading is { CanExecuteTrades: true, CanAuthorizeTrading: true } prior)
+        if (IsQuik && !UsesQuikTerminal && _trading is { CanExecuteTrades: true, CanAuthorizeTrading: true } prior)
         {
             try { await prior.AuthorizeTradingAsync(false, CancellationToken.None); }
             catch (ObjectDisposedException) { }
@@ -634,7 +649,9 @@ public sealed partial class OrderBookViewModel
         _mouseTrading = false;
         var generation = ++_accountGeneration;
         var revision = _managerRevision;
-        var selected = _selectedAccount;
+        var resolveTerminal = UsesQuikTerminal && (_selectedAccount is null || _terminalAccount);
+        var selected = resolveTerminal ? null : _selectedAccount;
+        _selectedAccount = selected;
         _trading = null;
         _accountBindingError = null;
         _hedged = null;
@@ -646,10 +663,10 @@ public sealed partial class OrderBookViewModel
         if (!preserveTradeStatus)
             _tradeStatus = "";
 
-        _bindingAccount = selected is not null;
+        _bindingAccount = resolveTerminal || selected is not null;
         Changed();
 
-        if (selected is null || _tradingManager is null)
+        if (!_bindingAccount || _tradingManager is null)
         {
             _bindingAccount = false;
 
@@ -658,7 +675,13 @@ public sealed partial class OrderBookViewModel
 
         try
         {
-            var service = await _tradingManager.GetAsync(selected.Id, _stop.Token);
+            if (resolveTerminal)
+                selected = await _tradingManager.ResolveQuikProfileAsync(_quikOptions!, Market, TradingInstrument, _stop.Token);
+
+            if (_disposed || generation != _accountGeneration || revision != _tradingManager.Revision)
+                return;
+
+            var service = await _tradingManager.GetAsync(selected!.Id, _stop.Token);
 
             if (_disposed || generation != _accountGeneration || revision != _tradingManager.Revision)
                 return;
@@ -668,14 +691,21 @@ public sealed partial class OrderBookViewModel
 
             if (!_disposed && generation == _accountGeneration && revision == _tradingManager.Revision)
             {
+                _selectedAccount = selected;
+                _terminalAccount = resolveTerminal;
                 _trading = service;
+
+                if (UsesQuikTerminal && service.CanAuthorizeTrading)
+                    await service.PrepareQuikTradingAsync(TradingInstrument, _stop.Token);
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             if (!_disposed && generation == _accountGeneration)
-                _accountBindingError = ex is TradingServiceException safe ? safe.Message : "Could not connect the trading account.";
+                _accountBindingError = ex is TradingServiceException safe ? safe.Message
+                    : UsesQuikTerminal ? "Не удалось подтвердить торговый счёт через QUIK."
+                    : "Could not connect the trading account.";
         }
         finally
         {
@@ -788,9 +818,19 @@ public sealed partial class OrderBookViewModel
     /// <summary>Applies settings to the current draft, clearing the quantity for an empty preset.</summary>
     internal void ApplySlot(InstrumentCommandSettings settings)
     {
-        var value = (settings.Monetary ? settings.Budgets : settings.Quantities)[settings.SelectedVolume];
-        _quantityCurrency = settings.Monetary ? OrderQuantityCurrency.Quote : OrderQuantityCurrency.Base;
-        _amountText = value.HasValue && (IsLimitOrder || !settings.Monetary) ? Format(value.Value) : "";
+        var value = settings.GetVolume();
+
+        if (settings.Monetary)
+            _quantityCurrency = OrderQuantityCurrency.Quote;
+        else
+            _quantityCurrency = OrderQuantityCurrency.Base;
+
+        if (!value.HasValue)
+            _amountText = "";
+        else if (settings.Monetary && !IsLimitOrder)
+            _amountText = "";
+        else
+            _amountText = Format(value.Value);
         Changed();
     }
 

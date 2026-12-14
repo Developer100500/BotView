@@ -224,8 +224,10 @@ namespace BotView.ViewModels
         private List<string>? _contractSymbols;
         private int _catalogRevision;
         internal CandleCacheKey ChartKey => new CandleCacheKey(SelectedExchange, SelectedSymbol,
-            SelectedTimeframe, _environment, _market, _quikListing?.Key, _quikTerminal);
-        public string ChartRoute => HasQuikChart ? $"{SelectedSymbol} · {_quikTerminal}" : $"{SelectedExchange} · {SelectedSymbol} · {_market} · {_environment}";
+            SelectedTimeframe, _environment, _market, QuikChart?.Instrument.Key, QuikChart?.Options.ConnectionId);
+        public string ChartRoute => QuikChart is { } chart
+            ? $"{SelectedSymbol} · {chart.Options.ConnectionId}"
+            : $"{SelectedExchange} · {SelectedSymbol} · {_market} · {_environment}";
 
         /// <summary>Loads the next search catalog for market and environment without switching the chart.</summary>
         internal async Task LoadMarketAsync(TradingMarket market, TradingEnvironment environment)
@@ -704,6 +706,7 @@ namespace BotView.ViewModels
             }
         }
 
+        /// <summary>Reloads the saved favorites for the selected source in display order.</summary>
         private void LoadFavoriteTradingPairs()
         {
             try
@@ -714,7 +717,8 @@ namespace BotView.ViewModels
 
                 foreach (string symbol in _favoriteSymbols)
                 {
-                    favTradingPairs.Add(new TradingPairModel(symbol));
+                    var listing = FindQuikListing(symbol);
+                    favTradingPairs.Add(new TradingPairModel(listing?.Symbol ?? symbol));
                 }
 
                 OnPropertyChanged(nameof(IsCurrentPairFavorite));

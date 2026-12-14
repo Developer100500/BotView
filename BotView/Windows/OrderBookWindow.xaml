@@ -93,6 +93,7 @@
                     <Grid Margin="0,0,0,4">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <ComboBox x:Name="AccountSelector" ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount}"
+                                  Visibility="{Binding ShowAccountSelector, Converter={StaticResource BoolToVis}}"
                                   IsEnabled="{Binding IsTradeEditable}" MaxWidth="240" HorizontalAlignment="Stretch"
                                   ToolTip="{Binding SelectedAccount.DisplayName}" Margin="0,0,6,0">
                             <ComboBox.ItemTemplate>
@@ -101,6 +102,17 @@
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
+                        <TextBlock Text="{Binding SelectedAccount.Name}" VerticalAlignment="Center" Margin="0,0,6,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource OptionalText}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ShowAccountSelector}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <Button x:Name="OrdersButton" Grid.Column="1" Content="Orders" IsEnabled="{Binding CanOpenOrders}"/>
                     </Grid>
                     <StackPanel Visibility="{Binding IsQuik, Converter={StaticResource BoolToVis}}" Margin="0,0,0,4">

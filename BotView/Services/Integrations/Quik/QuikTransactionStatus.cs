@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using QuikSharp.DataStructures.Transaction;
 
 namespace BotView.Services.Integrations.Quik;
@@ -13,6 +14,26 @@ internal static class QuikTransactionStatus
 
     /// <summary>Identifies definitive rejection, including gate, exchange and pre-trade limit failures.</summary>
     internal static bool Rejected(int status) => status is 2 or 4 or 5 or 6 or 10 or 11 or 13 or 14 or 16;
+
+    /// <summary>Reports the terminal-side diagnostic for a transaction that QUIKSharp could not send.</summary>
+    internal static TradingError DispatchError(Transaction transaction)
+    {
+        var details = Regex.Replace(transaction.ErrorMessage ?? "", @"[\p{Cc}\p{Cf}\s]+", " ").Trim();
+        foreach (var value in new[] { transaction.FIRM_ID, transaction.ACCOUNT, transaction.CLIENT_CODE }
+            .OfType<string>().Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
+        {
+            details = Regex.Replace(details, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(value)}(?![\p{{L}}\p{{N}}])",
+                "[скрыто]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        if (details.Length > 280)
+            details = details[..280].TrimEnd() + "…";
+
+        var id = transaction.TRANS_ID is > 0 ? $" (TRANS_ID {transaction.TRANS_ID})" : "";
+        var reason = details.Length == 0 ? " Текст ошибки от терминала не получен." : $" {details}";
+
+        return new TradingError("TransactionRejected", $"QUIK отклонил транзакцию при отправке{id}.{reason}");
+    }
 
     /// <summary>Describes a failed reply using native numeric codes without storing raw broker messages.</summary>
     internal static TradingError Error(TransactionReply reply)

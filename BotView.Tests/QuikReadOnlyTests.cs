@@ -3,6 +3,7 @@ using BotView.Configuration;
 using BotView.Services.Integrations.Quik;
 using BotView.ViewModels;
 using Moq;
+using QuikSharp.DataStructures.Transaction;
 using NativeState = QuikSharp.DataStructures.State;
 
 namespace BotView.Tests;
@@ -223,6 +224,93 @@ public sealed class QuikReadOnlyTests
             Assert.False(orders.CancelAllCommand.CanExecute(null));
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    /// <summary>Routes a manually submitted order through the book's terminal with no saved trading profile.</summary>
+    [Fact]
+    public async Task BookDiscoversAndUsesTheCurrentQuikAccount()
+    {
+        var terminal = new QuikConnectionOptions { Host = "localhost", Port = 34330 };
+        var store = new Mock<ITradingAccountStore>();
+        store.Setup(s => s.Load()).Returns(new TradingAccountsSettings([], new Dictionary<string, Guid>()));
+        var credentials = new Mock<ICredentialStore>(MockBehavior.Strict);
+        var transactions = new Mock<IQuikTransactionClient>();
+        transactions.Setup(t => t.SendAsync(It.IsAny<Transaction>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TransactionReply { TransID = 5, Status = 3, OrderNum = 99 });
+        transactions.Setup(t => t.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        TradingAccountProfile? found = null;
+        await using var manager = new TradingSessionManager(store.Object, credentials.Object,
+            (profile, keys) =>
+            {
+                Assert.Null(keys);
+                found = profile;
+                var service = new QuikTradingService(profile, new FakeReadClient(), transactions.Object);
+                service.AuthorizeAsync(false, Ct).GetAwaiter().GetResult();
+
+                return service;
+            }, (options, board, _) =>
+            {
+                Assert.Equal(terminal, options);
+                Assert.Equal("TQBR", board);
+                return Task.FromResult<IReadOnlyList<QuikAccountDetails>>(
+                    [new QuikAccountDetails("firm", "client", "shares", 0, "TQBR"),
+                     new QuikAccountDetails("firm", "client", "shares", 2, "TQBR"),
+                     new QuikAccountDetails("firm", "client", "futures", 0, "SPBFUT")]);
+            });
+        await using var book = new OrderBookViewModel("quik", "TQBR:SAME", new QuikOrderBookService(() => new FakeReadClient()),
+            manager, TradingEnvironment.Production, TradingMarket.MoexShares, Instrument(Share), terminal.ConnectionId, terminal);
+
+        await UntilAsync(() => book.CanSelectMouseTrading);
+        transactions.Verify(t => t.SendAsync(It.IsAny<Transaction>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.False(book.ShowAccountSelector);
+        Assert.False(book.MouseTrading);
+        Assert.Equal(2, found?.Quik?.LimitKind);
+        Assert.Equal(found, book.SelectedAccount);
+        using var orders = new AccountOrdersViewModel(manager, book.SelectedAccount!, Share);
+        await orders.BindAsync();
+        Assert.DoesNotContain("original account", orders.ConnectionStatus);
+
+        book.PriceText = "100";
+        book.AmountText = "1";
+        Assert.True(book.BuyCommand.CanExecute(null), book.TradingInputHint);
+        await book.TradeAsync(OrderSide.Buy);
+
+        Assert.Contains("99", book.TradeStatus);
+        transactions.Verify(t => t.SendAsync(It.Is<Transaction>(order => order.FIRM_ID == null && order.ACCOUNT == "shares" &&
+            order.CLIENT_CODE == "client" && order.CLASSCODE == "TQBR" && order.SECCODE == "SAME"), It.IsAny<CancellationToken>()), Times.Once);
+        store.Verify(s => s.Save(It.IsAny<TradingAccountsSettings>()), Times.Never);
+
+        var session = await manager.GetAsync(book.SelectedAccount!.Id, Ct);
+        await session.AuthorizeTradingAsync(false, Ct);
+        await session.PrepareQuikTradingAsync(Share, Ct);
+        Assert.False(session.CanExecuteTrades);
+    }
+
+    /// <summary>Rejects two different native accounts before creating a trading session.</summary>
+    [Fact]
+    public async Task BookStaysReadOnlyWhenQuikRoutesAreAmbiguous()
+    {
+        var terminal = new QuikConnectionOptions();
+        var store = new Mock<ITradingAccountStore>();
+        store.Setup(s => s.Load()).Returns(new TradingAccountsSettings([], new Dictionary<string, Guid>()));
+        var credentials = new Mock<ICredentialStore>(MockBehavior.Strict);
+        var sessions = 0;
+        await using var manager = new TradingSessionManager(store.Object, credentials.Object,
+            (_, _) =>
+            {
+                sessions++;
+                throw new InvalidOperationException();
+            }, (_, _, _) => Task.FromResult<IReadOnlyList<QuikAccountDetails>>(
+                [new QuikAccountDetails("firm", "client", "first", 2, "TQBR"),
+                 new QuikAccountDetails("firm", "client", "second", 2, "TQBR")]));
+        await using var book = new OrderBookViewModel("quik", "TQBR:SAME", new QuikOrderBookService(() => new FakeReadClient()),
+            manager, TradingEnvironment.Production, TradingMarket.MoexShares, Instrument(Share), terminal.ConnectionId, terminal);
+
+        await UntilAsync(() => book.TradeStatus.Contains("несколько счетов", StringComparison.Ordinal));
+
+        Assert.False(book.CanTrade);
+        Assert.False(book.CanSelectMouseTrading);
+        Assert.Equal(0, sessions);
     }
 
     /// <summary>Monetary previews use share lots or futures tick value and reject absent metadata.</summary>

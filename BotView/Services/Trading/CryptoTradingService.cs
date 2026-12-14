@@ -4,7 +4,7 @@ using static BotView.Services.Integrations.Ccxt.CcxtTradingMapper;
 namespace BotView.Services.Trading;
 
 /// <summary>Crypto spot and linear USDT futures routing, metadata and order options.</summary>
-public sealed class CryptoTradingService : TradingServiceBase
+public sealed class CryptoTradingService : TradingServiceBase, IAccountOverviewSource
 {
     private bool IsFutures => Account.Market == TradingMarket.UsdtFutures;
 
@@ -12,6 +12,8 @@ public sealed class CryptoTradingService : TradingServiceBase
     public CryptoTradingService(TradingAccountProfile profile, ccxt.Exchange exchange)
         : base(profile, exchange, GetInstrumentMarket(profile))
     {
+        if (Venue == "binance")
+            Exchange.options["warnOnFetchOpenOrdersWithoutSymbol"] = false;
     }
 
     /// <summary>Rejects non-crypto profiles before binding the transport.</summary>
@@ -44,6 +46,73 @@ public sealed class CryptoTradingService : TradingServiceBase
                 .Select(position => Position(position, key)).ToArray();
         }, ct);
     }
+
+    /// <summary>Reads all open futures positions; spot holdings are shown as balances.</summary>
+    Task<IReadOnlyList<PositionSnapshot>> IAccountOverviewSource.FetchAccountPositionsAsync(CancellationToken ct) =>
+        ExecuteAsync<IReadOnlyList<PositionSnapshot>>(async () =>
+        {
+            if (!IsFutures)
+                return [];
+
+            var markets = await Exchange.LoadMarkets().ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var positions = await Exchange.FetchPositions(null!, CreateOverviewParameters()).ConfigureAwait(false);
+
+            return positions.Where(position => IsOverviewSymbol(position.symbol, markets))
+                .Select(position => Position(position, OverviewKey(position.symbol!)))
+                .Where(position => position.Quantity > 0).ToArray();
+        }, ct);
+
+    /// <summary>Reads all open regular orders and the separate Binance futures trigger orders.</summary>
+    Task<IReadOnlyList<OrderSnapshot>> IAccountOverviewSource.FetchAccountOrdersAsync(CancellationToken ct) =>
+        ExecuteAsync<IReadOnlyList<OrderSnapshot>>(async () =>
+        {
+            var markets = await Exchange.LoadMarkets().ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var parameters = CreateOverviewParameters();
+            var orders = await Exchange.FetchOpenOrders(null!, null, null, parameters).ConfigureAwait(false);
+            var result = orders.Where(order => IsOverviewSymbol(order.symbol, markets))
+                .Select(order => MapOrder(order, OverviewKey(order.symbol!))).ToList();
+
+            if (IsFutures && Venue == "binance")
+            {
+                ct.ThrowIfCancellationRequested();
+                var triggerParameters = new Dictionary<string, object>(parameters) { ["trigger"] = true };
+                var stops = await Exchange.FetchOpenOrders(null!, null, null, triggerParameters).ConfigureAwait(false);
+
+                foreach (var stop in stops.Where(order => IsOverviewSymbol(order.symbol, markets)))
+                {
+                    var order = MapOrder(stop, OverviewKey(stop.symbol!));
+                    result.Add(order with { Reference = order.Reference with { Category = OrderCategory.Conditional } });
+                }
+            }
+
+            return result.Where(order => !TradingAccountSession.Terminal(order.State))
+                .DistinctBy(order => order.Reference).ToArray();
+        }, ct);
+
+    /// <summary>Enables cursor paging and settlement routing for account-wide Bybit requests.</summary>
+    private Dictionary<string, object> CreateOverviewParameters()
+    {
+        var parameters = CreateParameters();
+        if (Venue == "bybit")
+        {
+            parameters["paginate"] = true;
+            if (IsFutures)
+                parameters["settleCoin"] = "USDT";
+        }
+
+        return parameters;
+    }
+
+    /// <summary>Filters venue responses to the market configured for the profile.</summary>
+    private bool IsOverviewSymbol(string? symbol, Dictionary<string, ccxt.MarketInterface> markets) =>
+        symbol is not null && markets.TryGetValue(symbol, out var market) && (IsFutures
+            ? market.contract == true && market.linear == true && market.settle == "USDT"
+            : market.spot == true);
+
+    /// <summary>Uses the same full market key as chart and trading routes for the returned symbol.</summary>
+    private InstrumentKey OverviewKey(string symbol) => new InstrumentKey(Venue, IsFutures ? "futures" : "spot", "", symbol);
 
     /// <summary>Sets futures leverage once, applying it to both Bybit hedge legs; spot remains unsupported.</summary>
     public override Task SetLeverageAsync(InstrumentKey key, int leverage, CancellationToken ct = default)

@@ -7,7 +7,7 @@ using QuikSharp.DataStructures.Transaction;
 namespace BotView.Services.Integrations.Quik;
 
 /// <summary>Provides QUIK terminal reads and explicitly enabled account transactions.</summary>
-public sealed partial class QuikTradingService : ITradingService, IQuikOrderBookSource
+public sealed partial class QuikTradingService : ITradingService, IQuikOrderBookSource, IAccountOverviewSource
 {
     private readonly TradingAccountProfile? _profile;
     private readonly TradingAccountContext? _account;
@@ -326,7 +326,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
             throw new NotSupportedException("QUIK net orders do not support Post-only, Reduce-only or hedge-side guarantees.");
     }
 
-    /// <summary>Keeps the selected firm, client, account and listing explicit in every native command.</summary>
+    /// <summary>Builds native order fields after checking the firm's account routing.</summary>
     private Transaction CreateTransaction(InstrumentKey instrument)
     {
         var accountDetail = RequireProfile().Quik!;
@@ -336,7 +336,6 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
 
         return new Transaction
         {
-            FIRM_ID = accountDetail.FirmId,
             ACCOUNT = accountDetail.TradeAccount,
             CLIENT_CODE = accountDetail.ClientCode,
             CLASSCODE = instrument.Board,
@@ -434,6 +433,7 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
         RequireTrading(ct);
         var id = journal.Begin(Account, key, transaction);
         TransactionReply? reply = null;
+        string? dispatchError = null;
         try
         {
             RequireTrading(ct);
@@ -443,10 +443,10 @@ public sealed partial class QuikTradingService : ITradingService, IQuikOrderBook
         }
         catch (TradingServiceException ex) when (ex.Error.Code == "TransactionRejected")
         {
-            reply = new TransactionReply { TransID = (int)transaction.TRANS_ID.GetValueOrDefault(), Status = 4 };
+            dispatchError = ex.Error.Message;
             throw;
         }
-        finally { journal.Update(id, transaction.TRANS_ID, reply); }
+        finally { journal.Update(id, transaction.TRANS_ID, reply, dispatchError); }
     }
 
     /// <summary>Distinguishes exchange rejection from timeout without exposing native response text.</summary>

@@ -709,6 +709,36 @@ public sealed class OrderBookInteractionTests
         });
     }
 
+    /// <summary>Loads the standalone overview with its shared resources at the supported minimum size.</summary>
+    [Fact]
+    public void AccountOverviewWindowShowsThreeSections()
+    {
+        OnSta(() =>
+        {
+            using var keys = new InMemoryCredentialStore();
+            var manager = new TradingSessionManager(new ProfileStore(), keys);
+            var window = new AccountOverviewWindow(manager, "quik");
+            try
+            {
+                var content = Assert.IsType<Grid>(window.Content);
+                var size = new Size(window.MinWidth, window.MinHeight);
+                content.Measure(size);
+                content.Arrange(new Rect(size));
+                content.UpdateLayout();
+
+                var tabs = Assert.Single(content.Children.OfType<TabControl>());
+                Assert.Equal(["Позиции", "Активные заявки", "Баланс"],
+                    tabs.Items.Cast<TabItem>().Select(tab => (string)tab.Header));
+                Assert.True(tabs.ActualHeight > 200);
+            }
+            finally
+            {
+                window.Close();
+                manager.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+        });
+    }
+
     /// <summary>Checks registry identity, main-window ownership, standalone sizing and coordinated closure.</summary>
     [Fact]
     public void RegistryReusesOnlyMatchingAccountAndInstrument()

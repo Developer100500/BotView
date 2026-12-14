@@ -16,8 +16,10 @@ namespace BotView.Tests;
 public sealed class QuikWireTradingTests
 {
     /// <summary>Verifies one wire request for each action and waits for the final native callback.</summary>
-    [Fact]
-    public async Task NativeClientSendsAndCorrelatesAllTradeActions()
+    [Theory]
+    [InlineData("TQBR", "SBER")]
+    [InlineData("TQCB", "BOND")]
+    public async Task NativeClientSendsAndCorrelatesAllTradeActions(string board, string symbol)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -36,9 +38,8 @@ public sealed class QuikWireTradingTests
                 var request = new Transaction
                 {
                     ACTION = action,
-                    CLASSCODE = "TQCB",
-                    SECCODE = "BOND",
-                    FIRM_ID = "TEST",
+                    CLASSCODE = board,
+                    SECCODE = symbol,
                     ACCOUNT = "demo-account",
                     CLIENT_CODE = "demo-client",
                     PRICE = 97.50m,
@@ -64,10 +65,11 @@ public sealed class QuikWireTradingTests
             Assert.Equal(4, frames.Length);
             Assert.All(frames, frame =>
             {
-                Assert.Equal("TQCB", frame["CLASSCODE"]?.ToString());
-                Assert.Equal("BOND", frame["SECCODE"]?.ToString());
+                Assert.Equal(board, frame["CLASSCODE"]?.ToString());
+                Assert.Equal(symbol, frame["SECCODE"]?.ToString());
                 Assert.Equal("demo-account", frame["ACCOUNT"]?.ToString());
                 Assert.Equal("demo-client", frame["CLIENT_CODE"]?.ToString());
+                Assert.False(frame.ContainsKey("FIRM_ID"));
             });
 
             Assert.Equal("NEW_ORDER", frames[0]["ACTION"]?.ToString());
@@ -89,10 +91,54 @@ public sealed class QuikWireTradingTests
         }
     }
 
+    /// <summary>Surfaces the Lua diagnostic through the actual QUIKSharp negative-ID response.</summary>
+    [Fact]
+    public async Task NativeClientReportsTerminalRejectionWithoutSendingAgain()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        using var bridge = LoopbackBridge.Start();
+        bridge.Rejection = "Неизвестный торговый счёт demo-account.\r\nПроверьте код demo-client.";
+        var run = bridge.RunAsync(ct);
+        await using var client = new QuikTransactionClient(new QuikConnectionOptions { Port = bridge.Port });
+
+        try
+        {
+            var request = new Transaction
+            {
+                ACTION = TransactionAction.NEW_ORDER,
+                CLASSCODE = "TQBR",
+                SECCODE = "DEMO",
+                ACCOUNT = "demo-account",
+                CLIENT_CODE = "demo-client",
+                PRICE = 100,
+                QUANTITY = 1,
+                TYPE = TransactionType.L,
+                OPERATION = TransactionOperation.B
+            };
+
+            var error = await Assert.ThrowsAsync<TradingServiceException>(() => client.SendAsync(request, ct));
+
+            Assert.Equal("TransactionRejected", error.Error.Code);
+            Assert.Contains($"TRANS_ID {request.TRANS_ID}", error.Message);
+            Assert.Contains("Неизвестный торговый счёт [скрыто]. Проверьте код [скрыто].", error.Message);
+            Assert.DoesNotContain("demo-account", error.Message);
+            Assert.DoesNotContain("demo-client", error.Message);
+            Assert.Single(bridge.Requests);
+        }
+        finally
+        {
+            await timeout.CancelAsync();
+            await run;
+        }
+    }
+
     private sealed class LoopbackBridge(TcpListener requests, TcpListener callbacks) : IDisposable
     {
         internal int Port => ((IPEndPoint)requests.LocalEndpoint).Port;
         internal System.Collections.Concurrent.ConcurrentQueue<JsonObject> Requests { get; } = new();
+        internal string? Rejection { get; set; }
 
         /// <summary>Reserves adjacent loopback ports for the stock Lua request and callback protocol.</summary>
         internal static LoopbackBridge Start()
@@ -144,10 +190,18 @@ public sealed class QuikWireTradingTests
                     {
                         var transaction = request["data"]!.AsObject();
                         Requests.Enqueue((JsonObject)transaction.DeepClone());
-                        var id = int.Parse(transaction["TRANS_ID"]!.ToString(), CultureInfo.InvariantCulture);
-                        await ReplyAsync(notify, id, 15, 9000000000L, ct);
-                        await ReplyAsync(notify, id, 3, 9000000003L, ct);
-                        request["data"] = true;
+                        if (Rejection is { } reason)
+                        {
+                            request["cmd"] = "lua_transaction_error";
+                            request["lua_error"] = reason;
+                        }
+                        else
+                        {
+                            var id = int.Parse(transaction["TRANS_ID"]!.ToString(), CultureInfo.InvariantCulture);
+                            await ReplyAsync(notify, id, 15, 9000000000L, ct);
+                            await ReplyAsync(notify, id, 3, 9000000003L, ct);
+                            request["data"] = true;
+                        }
                     }
                     else
                     {

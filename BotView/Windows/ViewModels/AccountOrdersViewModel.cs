@@ -160,7 +160,7 @@ public sealed class AccountOrdersViewModel : INotifyPropertyChanged, IDisposable
 
         try
         {
-            var current = _manager.Settings().Profiles.SingleOrDefault(p => p.Id == Profile.Id);
+            var current = _manager.FindProfile(Profile.Id);
 
             if (current is null || current.Exchange != Profile.Exchange || current.Environment != Profile.Environment || current.Market != Profile.Market || current.Quik != Profile.Quik)
             {

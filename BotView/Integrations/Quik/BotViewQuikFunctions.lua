@@ -1,5 +1,6 @@
--- Registers versioned candle and capacity commands on the stock QUIKSharp bridge.
+-- Registers versioned candle, capacity and account reads on the stock QUIKSharp bridge.
 return function(api)
+    local json = require("dkjson")
     local sources = {}
     local EMPTY_ARRAY = { __jsontype = "array" }
     local max_pagesize = 512
@@ -77,7 +78,36 @@ return function(api)
         return msg
     end
 
-    -- Routes version, data-source release and capacity queries through the typed parameter RPC.
+    -- Reads a trading account's holdings, preferring client rows to main-account rows.
+    local function futures_holdings(args)
+        local firm, account = args:match("^([^~|]+)~([^~|]+)$")
+        assert(firm, "Invalid futures holdings request")
+        local rows = setmetatable({}, EMPTY_ARRAY)
+        local selected = {}
+        local table_name = "futures_client_holding"
+
+        for i = 0, getNumberOf(table_name) - 1 do
+            local holding = getItem(table_name, i)
+            local quantity = holding and tonumber(holding.totalnet)
+            if quantity and holding.sec_code and holding.firmid == firm and holding.trdaccid == account then
+                local kind = tonumber(holding.type) or 0
+                local previous = selected[holding.sec_code]
+                if (kind == 0 or kind == 1 or kind == 2) and (not previous or kind > previous.kind) then
+                    selected[holding.sec_code] = { kind = kind, quantity = quantity, average = tonumber(holding.avrposnprice) or 0 }
+                end
+            end
+        end
+
+        for security, holding in pairs(selected) do
+            if holding.quantity ~= 0 and getSecurityInfo("SPBFUT", security) then
+                rows[#rows + 1] = { Security = security, Quantity = holding.quantity, AveragePrice = holding.average }
+            end
+        end
+
+        return json.encode(rows)
+    end
+
+    -- Routes extension requests through the typed parameter RPC.
     function api.getParamEx2(msg)
         local class, sec, operation, args = msg.data:match("^([^|]+)|([^|]+)|BV1~([^~|]+)~?(.*)$")
         if not class then return stock_param(msg) end
@@ -98,6 +128,10 @@ return function(api)
             assert(client, "Invalid capacity request")
             local lots = CalcBuySell(class, sec, client, account, tonumber(price), side == "B", market == "1")
             result = tonumber(lots) or -1
+        elseif operation == "FUTURES_HOLDINGS" then
+            local rows = futures_holdings(args)
+            msg.data = { param_type = "3", param_value = rows, param_image = "", result = "1" }
+            return msg
         end
         msg.data = { param_type = "1", param_value = tostring(result), param_image = tostring(result), result = "1" }
         return msg

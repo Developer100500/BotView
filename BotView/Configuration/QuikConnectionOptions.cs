@@ -7,7 +7,9 @@ public sealed record QuikConnectionOptions
 {
     public string Host { get; init; } = "127.0.0.1";
     public int Port { get; init; } = 34130;
-    public int RequestTimeoutSeconds { get; init; } = 5;
+    public int RequestTimeoutSeconds { get; init; } = 7;
+
+    internal string ConnectionId => $"quik:{Host}:{Port}";
 
     public static QuikConnectionOptions Load(string? path = null)
     {

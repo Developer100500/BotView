@@ -57,7 +57,7 @@ public sealed class QuikTradingTests
         Assert.Equal(OrderState.Pending, result.State);
         Assert.Null(result.FilledQuantity);
         transactions.Verify(t => t.SendAsync(It.Is<Transaction>(v => v.ACTION == TransactionAction.NEW_ORDER &&
-            v.CLASSCODE == key.Board && v.SECCODE == key.SecurityId && v.FIRM_ID == "firm" && v.ACCOUNT == "account" &&
+            v.CLASSCODE == key.Board && v.SECCODE == key.SecurityId && v.FIRM_ID == null && v.ACCOUNT == "account" &&
             v.CLIENT_CODE == "client" && v.TYPE == TransactionType.L && v.QUANTITY == 2 && v.PRICE == 100.10m &&
             v.OPERATION == (side == OrderSide.Buy ? TransactionOperation.B : TransactionOperation.S)), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -124,7 +124,7 @@ public sealed class QuikTradingTests
         Assert.Equal(OrderCategory.Conditional, order.Reference.Category);
         Assert.Equal(102, order.Trigger);
         Assert.Equal(102.15m, order.Price);
-        transactions.Verify(t => t.SendAsync(It.Is<Transaction>(v => v.ACTION == TransactionAction.NEW_STOP_ORDER &&
+        transactions.Verify(t => t.SendAsync(It.Is<Transaction>(v => v.ACTION == TransactionAction.NEW_STOP_ORDER && v.FIRM_ID == null &&
             v.STOP_ORDER_KIND == StopOrderKind.SIMPLE_STOP_ORDER && v.STOPPRICE == 102 &&
             v.PRICE == 102.15m && v.MARKET_STOP_LIMIT == YesOrNo.NO), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -215,9 +215,9 @@ public sealed class QuikTradingTests
         Assert.Equal(OrderState.Open, result.State);
         Assert.Equal(1, result.FilledQuantity);
         transactions.Verify(t => t.SendAsync(
-            It.Is<Transaction>(v => category == OrderCategory.Regular
+            It.Is<Transaction>(v => v.FIRM_ID == null && (category == OrderCategory.Regular
                 ? v.ACTION == TransactionAction.KILL_ORDER && v.ORDER_KEY == "42"
-                : v.ACTION == TransactionAction.KILL_STOP_ORDER && v.STOP_ORDER_KEY == "42"),
+                : v.ACTION == TransactionAction.KILL_STOP_ORDER && v.STOP_ORDER_KEY == "42")),
             It.IsAny<CancellationToken>()),
             Times.Once);
     }

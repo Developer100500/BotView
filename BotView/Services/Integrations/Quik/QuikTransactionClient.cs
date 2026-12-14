@@ -77,7 +77,7 @@ internal sealed class QuikTransactionClient : IQuikTransactionClient
             var id = await send(transaction).WaitAsync(timeout, token).ConfigureAwait(false);
 
             if (id <= 0)
-                throw new TradingServiceException(new TradingError("TransactionRejected", "QUIK отклонил транзакцию при отправке. Подробности доступны в сообщениях терминала."));
+                throw new TradingServiceException(QuikTransactionStatus.DispatchError(transaction));
 
             return await completion.Task.WaitAsync(timeout, token).ConfigureAwait(false);
         }

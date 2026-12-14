@@ -52,13 +52,15 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
         TradingEnvironment environment = TradingEnvironment.Production,
         TradingMarket market = TradingMarket.CryptoSpot,
         TradingInstrument? instrument = null,
-        string? connectionId = null)
+        string? connectionId = null,
+        BotView.Configuration.QuikConnectionOptions? quikOptions = null)
     {
         _listedInstrument = instrument;
         ConnectionId = connectionId ?? $"{exchange}:{environment}";
         Market = market;
         Exchange = exchange;
         Symbol = symbol;
+        _quikOptions = quikOptions;
 
         VolumeCurrencyOptions =
         [
@@ -241,7 +243,7 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
         }
     }
 
-    public string TradeStatus => _tradeStatus;
+    public string TradeStatus => _accountBindingError ?? _tradeStatus;
 
     public bool CanTrade => TradingInputHint.Length == 0;
 

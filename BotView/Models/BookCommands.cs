@@ -66,10 +66,19 @@ public sealed record StopEntrySettings
 
 public sealed record InstrumentCommandSettings
 {
+    /// <summary>Five working-volume presets in base units or contracts; empty slots stay null.</summary>
     public decimal?[] Quantities { get; init; } = new decimal?[5];
+
+    /// <summary>Five working-volume presets in quote currency when Monetary is true.</summary>
     public decimal?[] Budgets { get; init; } = new decimal?[5];
+
+    /// <summary>Zero-based index of the active preset in Quantities or Budgets.</summary>
     public int SelectedVolume { get; init; }
+
+    /// <summary>True when the active preset comes from Budgets instead of Quantities.</summary>
     public bool Monetary { get; init; }
+
+    /// <summary>Allows BotView to place local QUIK stop-loss and take-profit protection.</summary>
     public bool AllowLocalQuikProtection { get; init; }
     public ProtectionSettings StopLoss { get; init; } = new();
     public ProtectionSettings TakeProfit { get; init; } = new();
@@ -88,6 +97,10 @@ public sealed record InstrumentCommandSettings
     public RulerUnit RulerUnits { get; init; }
     public string MarketDataSource { get; init; } = "";
     public MarketDataScope MarketDataScope { get; init; }
+
+    /// <summary>Returns the active preset, or null when that slot is empty.</summary>
+    public decimal? GetVolume() =>
+        (Monetary ? Budgets : Quantities)[SelectedVolume];
 
     /// <summary>Copies mutable preset arrays before a settings document or invocation leaves its owner.</summary>
     public InstrumentCommandSettings Copy() => this with

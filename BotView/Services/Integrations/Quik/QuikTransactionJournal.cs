@@ -13,7 +13,8 @@ internal sealed class QuikTransactionJournal(string path)
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BotView", "quik-transactions.json"));
 
     internal sealed record Entry(Guid Id, string Connection, string Account, InstrumentKey Key, TransactionAction Action,
-        DateTimeOffset SentAt, string? Target, string? TransactionId, string? OrderId, string State);
+        DateTimeOffset SentAt, string? Target, string? TransactionId, string? OrderId, string State,
+        string? DispatchError = null);
 
     private readonly object _sync = new();
 
@@ -40,7 +41,7 @@ internal sealed class QuikTransactionJournal(string path)
     }
 
     /// <summary>Records acknowledgement and IDs after a dispatch or preserves the unknown outcome after loss of reply.</summary>
-    internal void Update(Guid id, long? transactionId, TransactionReply? reply)
+    internal void Update(Guid id, long? transactionId, TransactionReply? reply, string? dispatchError = null)
     {
         lock (_sync)
         {
@@ -52,7 +53,7 @@ internal sealed class QuikTransactionJournal(string path)
             var entry = entries[index];
             var nativeId = reply?.TransID ?? transactionId;
             var order = reply?.OrderNum;
-            var state = reply?.Status switch
+            var state = dispatchError is not null ? "Отклонена" : reply?.Status switch
             {
                 int status when QuikTransactionStatus.Accepted(status) && (order is > 0 || entry.Target is not null) => "Подтверждена",
                 int status when QuikTransactionStatus.Rejected(status) => "Отклонена",
@@ -62,7 +63,8 @@ internal sealed class QuikTransactionJournal(string path)
             {
                 TransactionId = nativeId is > 0 ? nativeId?.ToString(CultureInfo.InvariantCulture) : null,
                 OrderId = order is > 0 ? order?.ToString(CultureInfo.InvariantCulture) : null,
-                State = state
+                State = state,
+                DispatchError = dispatchError
             };
             Save(entries);
         }

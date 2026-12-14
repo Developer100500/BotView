@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using BotView.Chart;
 using BotView.Chart.TechnicalAnalysis;
+using BotView.Configuration;
 using BotView.Database;
 using BotView.Models;
 using BotView.Services;
@@ -27,6 +28,7 @@ namespace BotView
         private Windows.AccountOrdersWindowRegistry? _ordersWindows;
         private readonly List<Task> _orderBookCleanup = new();
         private Windows.TradingAccountsWindow? _tradingAccountsWindow;
+        private Windows.AccountOverviewWindow? _accountOverviewWindow;
         private readonly Dictionary<(string Connection, InstrumentKey Instrument), Windows.OrderBookWindow> _quikBooks = new();
 
         /// <summary>Opens the shared binding editor independently of a selected instrument.</summary>
@@ -70,11 +72,12 @@ namespace BotView
         }
 
         /// <summary>Opens a full MOEX listing against an explicit configured terminal endpoint.</summary>
-        private void OpenQuikBook(TradingInstrument instrument, bool link = false)
+        private void OpenQuikBook(TradingInstrument instrument, QuikConnectionOptions? options = null, bool link = false)
         {
             try
             {
-                var (options, connection) = MainWindowViewModel.QuikConnection();
+                options ??= MainWindowViewModel.QuikConnection();
+                var connection = options.ConnectionId;
                 var key = (connection, instrument.Key);
 
                 if (_quikBooks.TryGetValue(key, out var existing))
@@ -94,7 +97,7 @@ namespace BotView
                     new Services.Integrations.Quik.QuikOrderBookService(options), App.TradingSessions,
                     TradingEnvironment.Production, market,
                     (selected, listing) => (_ordersWindows ??= new(this, App.TradingSessions)).Show(selected, listing),
-                    instrument, connection)
+                    instrument, connection, options)
                 { Owner = this };
                 _quikBooks.Add(key, window);
                 window.Ladder.MouseMove += (_, _) => UpdateBookOverlay();
@@ -194,6 +197,24 @@ namespace BotView
             window.Show();
         }
 
+        /// <summary>Shows the standalone account overview and activates it if already open.</summary>
+        private void OpenAccountOverview(object sender, RoutedEventArgs e)
+        {
+            if (_accountOverviewWindow is { } existing)
+            {
+                if (existing.WindowState == WindowState.Minimized)
+                    existing.WindowState = WindowState.Normal;
+
+                existing.Activate();
+                return;
+            }
+
+            var window = new Windows.AccountOverviewWindow(App.TradingSessions, _viewModel.SelectedExchange) { Owner = this };
+            _accountOverviewWindow = window;
+            window.Closed += (_, _) => _accountOverviewWindow = null;
+            window.Show();
+        }
+
         /// <summary>Connects view model updates to the chart through the UI dispatcher and rejects stale series versions.</summary>
         private void SubscribeViewModelEvents()
         {
@@ -287,6 +308,7 @@ namespace BotView
                 {
                     ++_selectionVersion;
                     MarketChoice.SelectedIndex = 0;
+                    MarketTabs.SelectedIndex = 0;
                     QuikStatus.Text = "Выберите инструмент QUIK";
                 }
             };
@@ -459,7 +481,7 @@ namespace BotView
             return null;
         }
 
-        // RMB on a trading pair item
+        /// <summary>Opens the source-specific context menu for the clicked row.</summary>
         private void Pair_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (_viewModel.IsInstrumentCatalogMode)
@@ -467,12 +489,14 @@ namespace BotView
             if (sender is not FrameworkElement target)
                 return;
 
-            var menu = Views.CoinInfoContextMenu.Create(target, pair =>
-            {
-                _viewModel.IsSearchDropdownOpen = false;
-                _viewModel.IsComparisonDropdownOpen = false;
-                new Windows.CoinInfoWindow(pair, App.CoinInfoProvider) { Owner = this }.Show();
-            }, (symbol, market) => OpenOrderBook(symbol, market, false, true));
+            var menu = _viewModel.HasQuikChart
+                ? Views.CoinInfoContextMenu.CreateQuikFavorite(target, symbol => OpenQuikFavorite(symbol, chart: false, book: true))
+                : Views.CoinInfoContextMenu.Create(target, pair =>
+                {
+                    _viewModel.IsSearchDropdownOpen = false;
+                    _viewModel.IsComparisonDropdownOpen = false;
+                    new Windows.CoinInfoWindow(pair, App.CoinInfoProvider) { Owner = this }.Show();
+                }, (symbol, market) => OpenOrderBook(symbol, market, false, true));
 
             if (menu is null)
                 return;
@@ -548,6 +572,9 @@ namespace BotView
             Losers.IsEnabled = Gainers.IsEnabled = spot;
             Losers.ToolTip = Gainers.ToolTip = spot ? null : "Лидеры фьючерсов недоступны";
 
+            if (_viewModel.SelectedExchange == "quik")
+                return;
+
             try
             {
                 await _viewModel.LoadMarketAsync(spot ? TradingMarket.CryptoSpot : TradingMarket.UsdtFutures,
@@ -562,6 +589,13 @@ namespace BotView
 
         /// <summary>Restores the QUIK catalog when the chart's instrument button is clicked.</summary>
         private void ShowQuikCatalog(object sender, RoutedEventArgs e) => _viewModel.ShowQuikCatalog();
+
+        /// <summary>Opens the order book for the chart's exact listing and QUIK terminal.</summary>
+        private void OpenCurrentQuikBook(object sender, RoutedEventArgs e)
+        {
+            if (_viewModel.QuikChart is { } chart)
+                OpenQuikBook(chart.Instrument, chart.Options, link: true);
+        }
 
         /// <summary>Retries the current chart when the retry button raises click event e.</summary>
         private async void ReloadQuikChart(object sender, RoutedEventArgs e) => await _viewModel.ReloadQuikChartAsync();
@@ -585,11 +619,11 @@ namespace BotView
         {
             try
             {
-                var (_, terminal) = MainWindowViewModel.QuikConnection();
-                _viewModel.SelectQuikListing(instrument, terminal);
+                var options = MainWindowViewModel.QuikConnection();
+                _viewModel.SelectQuikListing(instrument, options);
 
                 if (linkBook)
-                    OpenQuikBook(instrument, link: true);
+                    OpenQuikBook(instrument, options, link: true);
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "QUIK"); }
         }
@@ -609,8 +643,35 @@ namespace BotView
         {
             bool link = Keyboard.Modifiers == ModifierKeys.Control;
             e.Handled = link;
+
+            if (_viewModel.HasQuikChart)
+            {
+                OpenQuikFavorite(symbol, chart: true, book: link);
+                return;
+            }
+
             var market = MarketChoice.SelectedIndex == 1 ? TradingMarket.UsdtFutures : TradingMarket.CryptoSpot;
             OpenOrderBook(symbol, market, true, link);
+        }
+
+        /// <summary>Opens the clicked MOEX favorite on the QUIK terminal used by the current chart.</summary>
+        private void OpenQuikFavorite(string symbol, bool chart, bool book)
+        {
+            if (_viewModel.QuikChart is not { } selection)
+                return;
+
+            var instrument = _viewModel.FindQuikListing(symbol);
+            if (instrument is null)
+            {
+                MessageBox.Show(this, $"Инструмент {symbol} отсутствует в каталоге QUIK.", "QUIK");
+                return;
+            }
+
+            if (chart && instrument.Key != selection.Instrument.Key)
+                _viewModel.SelectQuikListing(instrument, selection.Options);
+
+            if (book)
+                OpenQuikBook(instrument, selection.Options, link: chart);
         }
 
         /// <summary>Resolves symbol on market once, then applies the chart and book flags independently.</summary>

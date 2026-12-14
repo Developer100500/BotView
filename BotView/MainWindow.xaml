@@ -121,6 +121,13 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="CryptoMarketTabStyle" TargetType="TabItem" BasedOn="{StaticResource MarketTabStyle}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasQuikChart}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <DataTemplate x:Key="MoversListTemplate">
             <Grid>
                 <Grid.RowDefinitions>
@@ -315,6 +322,9 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <TextBlock Text="CHART" Style="{StaticResource SectionTitleStyle}"/>
+                    <Button Content="Стакан" Style="{StaticResource ToolbarButtonStyle}"
+                            Click="OpenCurrentQuikBook" ToolTip="Открыть стакан инструмента текущего графика"
+                            Visibility="{Binding HasQuikChart, Converter={StaticResource BoolToVis}}"/>
                     <Button Name="btnSnapLastToRight" Content="Align to right"
                             Style="{StaticResource ToolbarButtonStyle}" Command="{Binding SnapLastToRightCommand}"/>
                     <Button Content="Reset Y scale" Style="{StaticResource ToolbarButtonStyle}"
@@ -456,6 +466,15 @@
                     </Grid.RowDefinitions>
 
                     <ComboBox x:Name="MarketChoice" SelectedIndex="0" SelectionChanged="MarketChanged" Margin="0,0,0,8">
+                        <ComboBox.Style>
+                            <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasQuikChart}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ComboBox.Style>
                         <ComboBoxItem Content="Спот"/>
                         <ComboBoxItem Content="USDT-фьючерсы"/>
                     </ComboBox>
@@ -464,8 +483,19 @@
                         <TabItem Header="Favorites">
                             <StackPanel Orientation="Vertical">
                                 
-                                <TextBlock Grid.Row="1" Text="List for the selected exchange"
-Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
+                                <TextBlock Grid.Row="1" Foreground="{StaticResource TextMutedBrush}"
+                                           FontSize="11" Margin="2,0,0,10" TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="List for the selected exchange"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasQuikChart}" Value="True">
+                                                    <Setter Property="Text" Value="ПКМ — стакан · Ctrl+ЛКМ — график и стакан"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <Grid Grid.Row="2">
                                     <TextBlock Text="Add the current pair using ★"
     Foreground="{StaticResource TextMutedBrush}" TextAlignment="Center"
@@ -526,7 +556,7 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
                             </StackPanel>
                             
                         </TabItem>
-                        <TabItem x:Name="Losers" Header="Losers">
+                        <TabItem x:Name="Losers" Header="Losers" Style="{StaticResource CryptoMarketTabStyle}">
                             <DockPanel LastChildFill="True">
                                 <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                                     <TextBlock Text="{Binding MarketMovers.StatusText}" ToolTip="{Binding MarketMovers.StatusText}"
@@ -538,7 +568,7 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
                                                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                             </DockPanel>
                         </TabItem>
-                        <TabItem x:Name="Gainers" Header="Gainers">
+                        <TabItem x:Name="Gainers" Header="Gainers" Style="{StaticResource CryptoMarketTabStyle}">
                             <DockPanel LastChildFill="True">
                                 <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                                     <TextBlock Text="{Binding MarketMovers.StatusText}" ToolTip="{Binding MarketMovers.StatusText}"
@@ -625,6 +655,8 @@ Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="2,0,0,10"/>
         <Border Grid.Row="3" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
                 BorderThickness="0,1,0,0" Padding="14,7">
             <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Счёт" Click="OpenAccountOverview" Margin="10,0,0,0"
+                        Style="{StaticResource ToolbarButtonStyle}" ToolTip="Позиции, заявки и баланс"/>
                 <TextBlock Text="{Binding ChartRoute}" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="SemiBold"
                            Visibility="{Binding IsChartMode, Converter={StaticResource BoolToVis}}"/>
                 <Button Content="Инструменты QUIK" Click="ShowQuikCatalog" Margin="8,0"

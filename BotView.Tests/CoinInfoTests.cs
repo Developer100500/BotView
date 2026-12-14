@@ -251,6 +251,27 @@ public sealed class CoinInfoTests
         });
     }
 
+    /// <summary>Routes the only QUIK menu action to the full symbol from the clicked favorite.</summary>
+    [Theory]
+    [InlineData("TQBR:SOFL")]
+    [InlineData("SPBFUT:SIZ6")]
+    public void QuikFavoriteMenuOpensTheClickedListing(string symbol)
+    {
+        OnStaThread(() =>
+        {
+            var row = new ListBoxItem { DataContext = new TradingPairModel(symbol) };
+            string? openedSymbol = null;
+            var menu = CoinInfoContextMenu.CreateQuikFavorite(row, value => openedSymbol = value)!;
+
+            Assert.Same(row, menu.PlacementTarget);
+            var book = Assert.IsType<MenuItem>(Assert.Single(menu.Items));
+            Assert.Equal("Стакан", book.Header);
+            book.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+            Assert.Equal(symbol, openedSymbol);
+        });
+    }
+
     [Fact]
     public void InfoWindowLoadsBindingsAndKeepsLongDescriptionScrollableAtMinimumSize()
     {

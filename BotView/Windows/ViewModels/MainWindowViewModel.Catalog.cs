@@ -1,3 +1,4 @@
+using BotView.Configuration;
 using BotView.Models;
 
 namespace BotView.ViewModels;
@@ -11,8 +12,7 @@ public sealed partial class MainWindowViewModel
     private string _catalogErrorText = "";
     private bool _isCatalogLoading;
 
-    private TradingInstrument? _quikListing;
-    private string? _quikTerminal;
+    private (TradingInstrument Instrument, QuikConnectionOptions Options)? _quikChart;
     private string _quikChartStatus = "";
 
     public string QuikChartStatus
@@ -25,7 +25,10 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    public bool HasQuikChart => SelectedExchange == "quik" && _quikListing is not null;
+    internal (TradingInstrument Instrument, QuikConnectionOptions Options)? QuikChart =>
+        SelectedExchange == "quik" ? _quikChart : null;
+
+    public bool HasQuikChart => QuikChart.HasValue;
 
     public bool IsInstrumentCatalogMode => SelectedExchange == "quik" ? !HasQuikChart :
         _exchangeDefinitions.FirstOrDefault(d => d.Id == SelectedExchange)?.SupportedTimeframes.Count == 0;
@@ -83,8 +86,7 @@ public sealed partial class MainWindowViewModel
 
     private void ResetCatalog()
     {
-        _quikListing = null;
-        _quikTerminal = null;
+        _quikChart = null;
         OnPropertyChanged(nameof(HasQuikChart));
         _catalogInstruments = [];
         _catalogRows = [];
@@ -104,6 +106,7 @@ public sealed partial class MainWindowViewModel
                 (query.Length == 0 || row.Ticker.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                  row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                  row.Instrument.Isin?.Contains(query, StringComparison.OrdinalIgnoreCase) == true))
+            .OrderByDescending(row => row.DailyTurnover)
             .ToArray();
         OnPropertyChanged(nameof(CatalogRows));
         OnPropertyChanged(nameof(CatalogCountText));
@@ -115,7 +118,7 @@ public sealed partial class MainWindowViewModel
         CatalogErrorText = "";
         var route = exchange;
         if (exchange == "quik" && Timeframes.Count > 0)
-            route = QuikConnection().Connection;
+            route = QuikConnection().ConnectionId;
         var instruments = await _exchangeService.GetInstrumentsAsync(route, source.Token);
 
         source.Token.ThrowIfCancellationRequested();
@@ -127,26 +130,48 @@ public sealed partial class MainWindowViewModel
         FilterCatalog();
     }
     /// <summary>Returns the active QUIK terminal configuration shared by the catalog, chart and depth.</summary>
-    internal static (BotView.Configuration.QuikConnectionOptions Options, string Connection) QuikConnection()
+    internal static QuikConnectionOptions QuikConnection()
     {
-        var options = BotView.Configuration.QuikConnectionOptions.Load();
+        var options = QuikConnectionOptions.Load();
         var accounts = App.TradingAccounts.Load();
         var profile = accounts.Profiles.SingleOrDefault(p => p.Id == accounts.ActiveProfiles.GetValueOrDefault("quik"));
 
         if (profile?.Quik is { } route)
             options = options with { Host = route.Host, Port = route.Port };
 
-        return (options, $"quik:{options.Host}:{options.Port}");
+        return options;
+    }
+
+    /// <summary>Resolves the saved symbol against the full catalog, preserving the listing metadata and ticker casing.</summary>
+    internal TradingInstrument? FindQuikListing(string symbol)
+    {
+        if (QuikChart is not { } chart)
+            return null;
+
+        if (string.Equals(chart.Instrument.Symbol, symbol, StringComparison.OrdinalIgnoreCase))
+            return chart.Instrument;
+
+        return _catalogInstruments.FirstOrDefault(instrument =>
+            string.Equals(instrument.Symbol, symbol, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Opens the chart for listing on the full terminal connection, canceling the preceding selection.</summary>
-    internal void SelectQuikListing(TradingInstrument listing, string connection)
+    internal void SelectQuikListing(TradingInstrument listing, QuikConnectionOptions options)
     {
-        _quikListing = listing;
-        _quikTerminal = connection;
+        var enteringChart = !HasQuikChart;
+        _quikChart = (listing, options);
         QuikChartStatus = "";
         _market = MoexMarkets.Boards[listing.Key.Board];
         _selectedSymbol = listing.Symbol;
+
+        if (enteringChart)
+            LoadFavoriteTradingPairs();
+        else
+        {
+            OnPropertyChanged(nameof(IsCurrentPairFavorite));
+            OnPropertyChanged(nameof(FavoriteActionText));
+        }
+
         NotifyQuikChart();
         OnPropertyChanged(nameof(SelectedSymbol));
         SymbolChanged?.Invoke(_selectedSymbol);
@@ -159,8 +184,7 @@ public sealed partial class MainWindowViewModel
     /// <summary>Closes the current QUIK chart and restores the instrument catalog.</summary>
     internal void ShowQuikCatalog()
     {
-        _quikListing = null;
-        _quikTerminal = null;
+        _quikChart = null;
         QuikChartStatus = "";
         NotifyQuikChart();
         _ = StartSelectionLoadAsync();

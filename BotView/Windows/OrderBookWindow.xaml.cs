@@ -27,10 +27,11 @@ public partial class OrderBookWindow : Window, ICommandInvocationHandler
             TradingMarket market = TradingMarket.CryptoSpot,
             Action<TradingAccountProfile, InstrumentKey>? showOrders = null,
             TradingInstrument? instrument = null,
-            string? connectionId = null)
+            string? connectionId = null,
+            BotView.Configuration.QuikConnectionOptions? quikOptions = null)
     {
         InitializeComponent();
-        _viewModel = new OrderBookViewModel(exchange, symbol, service, trading, environment, market, instrument, connectionId);
+        _viewModel = new OrderBookViewModel(exchange, symbol, service, trading, environment, market, instrument, connectionId, quikOptions);
         
         Ladder.OrdersRequested += ShowOrders;
         OrdersButton.Click += (_, _) => ShowOrders();
@@ -222,7 +223,7 @@ public partial class OrderBookWindow : Window, ICommandInvocationHandler
 
         var settings = commands.Settings;
         _viewModel.UpdatePreferences(settings);
-        var value = (settings.Monetary ? settings.Budgets : settings.Quantities)[settings.SelectedVolume];
+        var value = settings.GetVolume();
         var preset = $"{settings.SelectedVolume}/{value}/{settings.Monetary}";
 
         if (_preset != preset)

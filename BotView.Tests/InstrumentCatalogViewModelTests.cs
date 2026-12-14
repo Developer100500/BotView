@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.CompilerServices;
 using BotView.Chart;
 using BotView.Configuration;
@@ -65,6 +66,31 @@ public sealed class InstrumentCatalogViewModelTests
         await vm.LoadOlderAsync();
 
         Assert.Null(vm.CurrentSeries);
+    }
+
+    /// <summary>Orders each filtered catalog by daily turnover, with missing values last.</summary>
+    [Fact]
+    public async Task CatalogDefaultsToDescendingDailyTurnover()
+    {
+        TradingInstrument[] instruments =
+        [
+            Instruments[0] with { Name = "Unknown", DailyTurnover = null },
+            Instruments[0] with { Name = "Low", DailyTurnover = 10m },
+            Instruments[0] with { Name = "High", DailyTurnover = 100m },
+            Instruments[0] with { Name = "Zero", DailyTurnover = 0m }
+        ];
+        var provider = new CatalogProvider { Load = _ => Task.FromResult<IReadOnlyList<TradingInstrument>>(instruments) };
+        await using var exchange = new ExchangeService([provider], maxRetryAttempts: 1);
+        await using var data = new MarketDataService(exchange);
+        using var vm = Create(exchange, data);
+
+        await vm.StartAsync();
+
+        Assert.Equal(["High", "Low", "Zero", "Unknown"], vm.CatalogRows.Select(row => row.Name));
+
+        vm.SearchText = "o";
+
+        Assert.Equal(["Low", "Zero", "Unknown"], vm.CatalogRows.Select(row => row.Name));
     }
 
     [Fact]
@@ -198,6 +224,7 @@ public sealed class InstrumentCatalogViewModelTests
     {
         const string connection = "quik:127.0.0.1:34230";
         const string bridgeError = "Для свечей запустите BotViewQuik.lua из комплекта BotView.";
+        var options = new QuikConnectionOptions { Port = 34230 };
         var listing = MoexMarkets.Key(board, security);
         var instrument = new TradingInstrument(listing, $"{board}:{security}", security);
         await using var exchange = new ExchangeService([new CatalogProvider()], maxRetryAttempts: 1);
@@ -219,10 +246,11 @@ public sealed class InstrumentCatalogViewModelTests
             .ThrowsAsync(new NotSupportedException(bridgeError))
             .ReturnsAsync(subscription.Object);
 
-        vm.SelectQuikListing(instrument, connection);
+        vm.SelectQuikListing(instrument, options);
         await Until(() => vm.QuikChartStatus == bridgeError && !vm.IsBusy);
 
         Assert.True(vm.HasQuikChart);
+        Assert.Equal((instrument, options), vm.QuikChart);
         Assert.False(vm.IsInstrumentCatalogMode);
         Assert.Null(vm.CurrentSeries);
         Assert.Empty(errors);
@@ -236,8 +264,57 @@ public sealed class InstrumentCatalogViewModelTests
         vm.ShowQuikCatalog();
         await Until(() => !vm.IsCatalogLoading);
         Assert.True(vm.IsInstrumentCatalogMode);
+        Assert.Null(vm.QuikChart);
         Assert.Null(vm.CurrentSeries);
         subscription.Verify(s => s.Dispose(), Times.Once);
+    }
+
+    /// <summary>Restores MOEX favorites and resolves their saved codes to exact catalog listings from every category.</summary>
+    [Fact]
+    public async Task QuikFavoritesResolveStocksAndFuturesFromTheFullCatalog()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"BotView-favorites-{Guid.NewGuid():N}.json");
+        var store = new FavoritePairsStore(path);
+        var stock = Instruments[0];
+        var future = Instruments[2];
+        var options = new QuikConnectionOptions { Port = 34230 };
+
+        try
+        {
+            store.Add("quik", stock.Symbol);
+            store.Add("quik", future.Symbol);
+            Assert.Contains("SPBFUT:SIZ6", store.GetFavorites("quik"));
+
+            var provider = new CatalogProvider();
+            await using var exchange = new ExchangeService([provider], maxRetryAttempts: 1);
+            var data = new Mock<IMarketDataService>();
+            var subscription = new Mock<IMarketDataSubscription>();
+            subscription.SetupGet(s => s.Series).Returns(new CandleSeries());
+            data.Setup(s => s.SubscribeAsync(It.IsAny<CandleCacheKey>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(subscription.Object);
+
+            using var vm = new MainWindowViewModel(new DatabaseService(), new DataProvider(exchange), exchange,
+                data.Object, new MetricsController(exchange), store);
+            await vm.StartAsync();
+            vm.SelectQuikListing(stock, options);
+
+            Assert.Equal([stock.Symbol, future.Symbol], vm.favTradingPairs.Select(pair => pair.Symbol));
+            Assert.Same(future, vm.FindQuikListing("SPBFUT:SIZ6"));
+            Assert.Null(vm.FindQuikListing("TQBR:SIZ6"));
+            Assert.Equal(stock.Key, vm.ChartKey.Listing);
+
+            vm.SelectQuikListing(future, options);
+
+            Assert.Same(stock, vm.FindQuikListing("TQBR:SBER"));
+            Assert.Equal(future.Key, vm.ChartKey.Listing);
+            Assert.Equal(options.ConnectionId, vm.ChartKey.Connection);
+            Assert.True(vm.IsCurrentPairFavorite);
+            Assert.Equal(1, provider.Requests);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static MainWindowViewModel Create(IExchangeService exchange, IMarketDataService data) =>

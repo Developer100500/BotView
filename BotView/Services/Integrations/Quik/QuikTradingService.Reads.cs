@@ -266,20 +266,27 @@ public sealed partial class QuikTradingService
     }
 
     /// <summary>Discovers account details from the terminal's trading accounts and limits.</summary>
-    public async Task<IReadOnlyList<QuikAccountDetails>> DiscoverAccountDetailsAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<QuikAccountDetails>> DiscoverAccountDetailsAsync(CancellationToken ct = default) =>
+        DiscoverAccountDetailsAsync(null, ct);
+
+    /// <summary>Reads only the tables needed to discover routing for the requested class.</summary>
+    internal async Task<IReadOnlyList<QuikAccountDetails>> DiscoverAccountDetailsAsync(string? tradingClass, CancellationToken ct)
     {
         var client = await ClientAsync(ct);
         var accounts = await client.Class.GetTradeAccounts().WaitAsync(_timeout, ct);
-        var deposits = await client.Trading.GetDepoLimits().WaitAsync(_timeout, ct);
-        var money = await client.Trading.GetMoneyLimits().WaitAsync(_timeout, ct);
-        var futures = await client.Trading.GetFuturesClientLimits().WaitAsync(_timeout, ct);
-        var orders = await client.Orders.GetOrders().WaitAsync(_timeout, ct);
-        var trades = await client.Trading.GetTrades().WaitAsync(_timeout, ct);
+        var includeCash = tradingClass != "SPBFUT";
+        var includeFutures = tradingClass is null or "SPBFUT";
+        var deposits = includeCash ? await client.Trading.GetDepoLimits().WaitAsync(_timeout, ct) : [];
+        var money = includeCash ? await client.Trading.GetMoneyLimits().WaitAsync(_timeout, ct) : [];
+        var futures = includeFutures ? await client.Trading.GetFuturesClientLimits().WaitAsync(_timeout, ct) : [];
+        var orders = includeFutures ? await client.Orders.GetOrders().WaitAsync(_timeout, ct) : [];
+        var trades = includeFutures ? await client.Trading.GetTrades().WaitAsync(_timeout, ct) : [];
         var result = new List<QuikAccountDetails>();
 
         foreach (var account in accounts)
         {
-            foreach (var board in MoexMarkets.Boards.Keys.Where(board => board != "SPBFUT" && MoexMarkets.HasBoard(account.ClassCodes, board)))
+            foreach (var board in MoexMarkets.Boards.Keys.Where(board => board != "SPBFUT" &&
+                (tradingClass is null || board == tradingClass) && MoexMarkets.HasBoard(account.ClassCodes, board)))
             {
                 foreach (var deposit in deposits.Where(d => d.FirmId == account.Firmid && d.TrdAccId == account.TrdaccId))
                     result.Add(new(account.Firmid, deposit.ClientCode ?? "", account.TrdaccId, (int)deposit.LimitKindInt, board));
@@ -289,7 +296,7 @@ public sealed partial class QuikTradingService
                     result.Add(new(account.Firmid, cash.ClientCode ?? "", account.TrdaccId, cash.LimitKind, board));
             }
 
-            if (!MoexMarkets.HasBoard(account.ClassCodes, "SPBFUT"))
+            if (!includeFutures || !MoexMarkets.HasBoard(account.ClassCodes, "SPBFUT"))
                 continue;
 
             var clients = orders.Where(o => o.FirmId == account.Firmid && o.Account == account.TrdaccId).Select(o => o.ClientCode)

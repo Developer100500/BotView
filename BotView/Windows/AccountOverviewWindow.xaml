@@ -1,0 +1,104 @@
+<Window x:Class="BotView.Windows.AccountOverviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Счёт" Width="980" Height="560" MinWidth="720" MinHeight="360"
+        Background="#0B1120" Foreground="#E5E7EB" FontFamily="Segoe UI" WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="TradingWindowStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+            <Style x:Key="OverviewTable" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+                <Setter Property="IsReadOnly" Value="True"/>
+                <Setter Property="AutoGenerateColumns" Value="False"/>
+                <Setter Property="CanUserAddRows" Value="False"/>
+                <Setter Property="CanUserDeleteRows" Value="False"/>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Обновить" Command="{Binding RefreshCommand}" Margin="12,0,0,0"/>
+            <TextBlock DockPanel.Dock="Left" Text="Торговый профиль" Margin="0,0,8,0" VerticalAlignment="Center"/>
+            <ComboBox ItemsSource="{Binding Profiles}" DisplayMemberPath="DisplayName"
+                      SelectedItem="{Binding SelectedProfile}" HorizontalAlignment="Stretch"/>
+        </DockPanel>
+        <TextBlock Grid.Row="1" Text="{Binding Status}" Style="{StaticResource OptionalText}" Margin="0,8,0,8"/>
+
+        <TabControl Grid.Row="2" Background="#182235" BorderBrush="#334155" Padding="6">
+            <TabItem Header="Позиции">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding PositionsStatus}" Style="{StaticResource OptionalText}" Margin="0,0,0,6"/>
+                    <DataGrid ItemsSource="{Binding Positions}" Style="{StaticResource OverviewTable}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Инструмент" Binding="{Binding Instrument.SecurityId}" Width="*"/>
+                            <DataGridTextColumn Header="Класс" Binding="{Binding Instrument.Board}"/>
+                            <DataGridTextColumn Header="Сторона" Binding="{Binding Side}"/>
+                            <DataGridTextColumn Header="Количество" Binding="{Binding Quantity}"/>
+                            <DataGridTextColumn Header="Единицы" Binding="{Binding QuantityUnit}"/>
+                            <DataGridTextColumn Header="Доступно" Binding="{Binding AvailableQuantity, TargetNullValue=—}"/>
+                            <DataGridTextColumn Header="Средняя цена" Binding="{Binding AveragePrice, TargetNullValue=—}"/>
+                            <DataGridTextColumn Header="Нереализ. P/L" Binding="{Binding UnrealizedPnl.Amount, FallbackValue=—}"/>
+                            <DataGridTextColumn Header="Валюта P/L" Binding="{Binding UnrealizedPnl.Currency, FallbackValue=—}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Активные заявки">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding OrdersStatus}" Style="{StaticResource OptionalText}" Margin="0,0,0,6"/>
+                    <DataGrid ItemsSource="{Binding Orders}" Style="{StaticResource OverviewTable}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Инструмент" Binding="{Binding Reference.Instrument.SecurityId}" Width="*"/>
+                            <DataGridTextColumn Header="Класс" Binding="{Binding Reference.Instrument.Board}"/>
+                            <DataGridTextColumn Header="Сторона" Binding="{Binding Side}"/>
+                            <DataGridTextColumn Header="Тип" Binding="{Binding Type}"/>
+                            <DataGridTextColumn Header="Цена" Binding="{Binding Price, TargetNullValue=—}"/>
+                            <DataGridTextColumn Header="Триггер" Binding="{Binding Trigger, TargetNullValue=—}"/>
+                            <DataGridTextColumn Header="Количество" Binding="{Binding Quantity}"/>
+                            <DataGridTextColumn Header="Исполнено" Binding="{Binding FilledQuantity, TargetNullValue=—}"/>
+                            <DataGridTextColumn Header="Осталось" Binding="{Binding RemainingQuantity, TargetNullValue=—}"/>
+                            <DataGridTextColumn Header="Статус" Binding="{Binding State}"/>
+                            <DataGridTextColumn Header="Номер" Binding="{Binding Reference.ExchangeOrderId}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Баланс">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding BalanceStatus}" Style="{StaticResource OptionalText}" Margin="0,0,0,6"/>
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0"
+                               Visibility="{Binding HasMargins, Converter={StaticResource BoolToVis}}">
+                        <TextBlock DockPanel.Dock="Top" Text="Маржа" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <DataGrid ItemsSource="{Binding Margins}" Style="{StaticResource OverviewTable}" MaxHeight="180">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Валюта" Binding="{Binding Currency}" Width="*"/>
+                                <DataGridTextColumn Header="Средства / лимит" Binding="{Binding Equity, TargetNullValue=—}"/>
+                                <DataGridTextColumn Header="Доступно" Binding="{Binding AvailableFunds, TargetNullValue=—}"/>
+                                <DataGridTextColumn Header="Начальная маржа / ГО" Binding="{Binding InitialMargin, TargetNullValue=—}"/>
+                                <DataGridTextColumn Header="Вариационная маржа" Binding="{Binding VariationMargin, TargetNullValue=—}"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                    <DataGrid ItemsSource="{Binding Balances}" Style="{StaticResource OverviewTable}"
+                              Visibility="{Binding HasBalances, Converter={StaticResource BoolToVis}}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Валюта" Binding="{Binding Currency}" Width="*"/>
+                            <DataGridTextColumn Header="Всего" Binding="{Binding Total, TargetNullValue=—}"/>
+                            <DataGridTextColumn Header="Доступно" Binding="{Binding Available, TargetNullValue=—}"/>
+                            <DataGridTextColumn Header="Заблокировано" Binding="{Binding Reserved, TargetNullValue=—}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Window>

@@ -8,6 +8,8 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
     private readonly ITradingService _service;
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _tracking = new(1, 1);
+    private readonly SemaphoreSlim _quikAuthorization = new(1, 1);
+    private bool _quikAuthorizationSet;
     private readonly object _sync = new();
     private readonly Dictionary<InstrumentKey, OrderInputCalculator> _orderInputs = new();
     private readonly Dictionary<OrderReference, OrderSnapshot> _orders = new();
@@ -29,13 +31,34 @@ public sealed partial class TradingAccountSession : IAsyncDisposable
     public bool CanAuthorizeTrading => _service is Integrations.Quik.QuikTradingService { CanAuthorizeTrading: true };
 
     /// <summary>Changes explicit QUIK execution permission for the active account under cancellation token ct.</summary>
-    public async Task AuthorizeTradingAsync(bool enabled, CancellationToken ct, InstrumentKey? listing = null)
+    public Task AuthorizeTradingAsync(bool enabled, CancellationToken ct, InstrumentKey? listing = null) =>
+        SetQuikAuthorizationAsync(enabled, automatic: false, listing, ct);
+
+    /// <summary>Prepares the verified terminal route once, respecting an explicit disable in any book.</summary>
+    internal Task PrepareQuikTradingAsync(InstrumentKey listing, CancellationToken ct) =>
+        SetQuikAuthorizationAsync(enabled: true, automatic: true, listing, ct);
+
+    /// <summary>Serializes manual and automatic permission changes for the shared account session.</summary>
+    private async Task SetQuikAuthorizationAsync(bool enabled, bool automatic, InstrumentKey? listing, CancellationToken ct)
     {
         if (_service is not Integrations.Quik.QuikTradingService quik)
             throw new NotSupportedException("Разрешение предназначено для QUIK.");
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
-        await quik.AuthorizeAsync(enabled, linked.Token, listing).ConfigureAwait(false);
+        await _quikAuthorization.WaitAsync(linked.Token).ConfigureAwait(false);
+
+        try
+        {
+            if (automatic && _quikAuthorizationSet)
+                return;
+
+            await quik.AuthorizeAsync(enabled, linked.Token, listing).ConfigureAwait(false);
+            _quikAuthorizationSet = true;
+        }
+        finally
+        {
+            _quikAuthorization.Release();
+        }
     }
 
     /// <summary>Returns execution capabilities for the selected listing key.</summary>

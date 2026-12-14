@@ -28,7 +28,7 @@ public sealed class QuikOrderBookService : IOrderBookService
         options.Validate();
         _factory = () => new QuikTradingService(options);
         _pollInterval = TimeSpan.FromSeconds(2);
-        _expectedConnection = $"quik:{options.Host}:{options.Port}";
+        _expectedConnection = options.ConnectionId;
     }
 
     /// <summary>Injects a read-only fake without requiring a running terminal.</summary>
