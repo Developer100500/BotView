@@ -418,7 +418,7 @@ public sealed partial class OrderBookViewModel
     }
 
     /// <summary>Prepares and validates only required input and exchange precision, without trading policy checks.</summary>
-    private (decimal Quantity, decimal Price) PreparedInput(decimal? explicitPrice = null, bool market = false)
+    private (decimal Quantity, decimal Price) PreparedInput(decimal? explicitPrice = null, bool isMarketOrder = false)
     {
         if (_trading is null)
             throw new InvalidOperationException("Select a connected account.");
@@ -427,10 +427,10 @@ public sealed partial class OrderBookViewModel
 
         decimal price = 1;
 
-        if (market && QuantityCurrency == OrderQuantityCurrency.Quote)
+        if (isMarketOrder && QuantityCurrency == OrderQuantityCurrency.Quote)
             throw new ArgumentException("Для рыночной заявки выберите количество.");
 
-        if (!market && IsLimitOrder)
+        if (!isMarketOrder && IsLimitOrder)
         {
             if (explicitPrice.HasValue)
                 price = explicitPrice.Value;
