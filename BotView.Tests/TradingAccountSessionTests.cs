@@ -23,7 +23,13 @@ public sealed class TradingAccountSessionTests
             TradingEnvironment.Testnet, profile?.Market ?? TradingMarket.CryptoSpot);
         adapter.SetupGet(s => s.Account).Returns(account);
         adapter.Setup(s => s.FetchInstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new TradingInstrument(Key, "BTC/USDT", "Bitcoin", "USDT", QuantityUnit: QuantityUnit.BaseAsset, PriceQuotation: PriceQuotation.CurrencyPerUnit));
+            .ReturnsAsync(new CryptoSpotInstrument
+            {
+                Key = Key,
+                Symbol = "BTC/USDT",
+                Name = "Bitcoin",
+                Currency = "USDT"
+            });
         adapter.Setup(s => s.FetchBalanceAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AccountSnapshot(account, [new("USDT", 100, 100, 0)], null, null, DateTimeOffset.UtcNow));
         adapter.Setup(s => s.FetchOpenOrdersAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
@@ -245,7 +251,13 @@ public sealed class TradingAccountSessionTests
         var adapter = Adapter(profile);
         adapter.SetupGet(s => s.Account).Returns(new TradingAccountContext(profile.Id.ToString(), "Fake", "binance", TradingEnvironment.Testnet, TradingMarket.UsdtFutures));
         adapter.Setup(s => s.FetchInstrumentAsync(contract, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new TradingInstrument(contract, contract.SecurityId, "Bitcoin futures"));
+            .ReturnsAsync(new CryptoFutureInstrument
+            {
+                Key = contract,
+                Symbol = contract.SecurityId,
+                Name = "Bitcoin futures",
+                Term = new FutureTerm.Perpetual()
+            });
         adapter.Setup(s => s.FetchPositionsAsync(contract, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<PositionSnapshot>());
         var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -302,8 +314,15 @@ public sealed class TradingAccountSessionTests
 
         var adapter = Adapter(profile);
         adapter.Setup(s => s.FetchInstrumentAsync(contract, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new TradingInstrument(contract, contract.SecurityId, "Bitcoin futures",
-                QuantityUnit: QuantityUnit.Contracts, PriceQuotation: PriceQuotation.CurrencyPerUnit, ContractSize: .01m));
+            .ReturnsAsync(new CryptoFutureInstrument
+            {
+                Key = contract,
+                Symbol = contract.SecurityId,
+                Name = "Bitcoin futures",
+                Term = new FutureTerm.Perpetual(),
+                ContractKind = CryptoContractKind.Linear,
+                ContractSize = .01m
+            });
         var subscription = new Mock<IOrderBookSubscription>();
         var snapshot = new OrderBookSnapshot(new(contract.SecurityId, "BTC", "USDT", .01m),
             [new(90m, 10m)], [new(110m, 10m)], DateTimeOffset.UtcNow);

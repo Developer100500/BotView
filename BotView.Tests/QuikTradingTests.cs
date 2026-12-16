@@ -21,7 +21,8 @@ public sealed class QuikTradingTests
         reader = new Mock<IQuikAccountReader>();
         reader.Setup(r => r.ConnectedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         reader.Setup(r => r.InstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((InstrumentKey key, CancellationToken _) => new TradingInstrument(key, key.SecurityId, "Test", PriceStep: .05m));
+            .ReturnsAsync((InstrumentKey key, CancellationToken _) =>
+                QuikInstrumentProvider.MapInstrument(key, new QuikSecurityDescription("Test", null, 1, .05)));
         reader.Setup(r => r.BalanceAsync(profile, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AccountSnapshot(QuikTradingService.Context(profile), [], [], [], DateTimeOffset.UtcNow));
         reader.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);

@@ -351,7 +351,7 @@ public sealed class TradingServiceTests
         else
         {
             Assert.Equal(QuantityUnit.Contracts, instrument.QuantityUnit);
-            Assert.Equal(1m, instrument.ContractSize);
+            Assert.Equal(1m, Assert.IsType<CryptoFutureInstrument>(instrument).ContractSize);
             Assert.Equal("USDT", instrument.SettlementCurrency);
         }
     }

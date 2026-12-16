@@ -173,7 +173,8 @@ public sealed class QuikLiveReadTests(ITestOutputHelper output)
     /// <summary>Prefers liquid instruments but accepts empty depth when the market is closed.</summary>
     private async Task<TradingInstrument> FindDepthAsync(QuikTradingService reader, IReadOnlyList<TradingInstrument> instruments, string board)
     {
-        var candidates = instruments.Where(i => i.Key.Board == board && i.PriceStep is > 0 && i.LotSize > 0)
+        var candidates = instruments.Where(i => i.Key.Board == board && i.PriceStep is > 0 &&
+                i is SecurityInstrument { LotSize: > 0 } or TraditionalFutureInstrument { LotSize: > 0 })
             .OrderByDescending(i => i.Key.SecurityId == "SBER" || i.Key.SecurityId.StartsWith("Si", StringComparison.OrdinalIgnoreCase))
             .Take(8).ToArray();
 

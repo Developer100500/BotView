@@ -31,17 +31,7 @@ public sealed partial class OrderBookViewModel : INotifyPropertyChanged, IAsyncD
 
     public string ConnectionId { get; }
 
-    public TradingInstrument ListedInstrument =>
-        _update?.Snapshot?.Market.Instrument
-        ?? _listedInstrument
-        ?? new TradingInstrument(
-            TradingInstrument,
-            Symbol,
-            Symbol,
-            Symbol.Split('/').Last().Split(':')[0],
-            QuantityUnit: IsFutures ? QuantityUnit.Contracts : QuantityUnit.BaseAsset,
-            PriceQuotation: PriceQuotation.CurrencyPerUnit,
-            SettlementCurrency: Symbol.Split('/').Last().Split(':')[0]);
+    public TradingInstrument? ListedInstrument => _update?.Snapshot?.Market.Instrument ?? _listedInstrument;
 
     /// <summary>Creates a book fixed to one network; trading sessions are owned by the application manager.</summary>
     public OrderBookViewModel(

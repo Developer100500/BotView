@@ -20,9 +20,23 @@ public sealed class SelectionCancellationTests
         var dated = new CandleCacheKey("binance", "BTC/USDT:USDT-271231", "1m",
             TradingEnvironment.Testnet, TradingMarket.UsdtFutures);
         var perpetual = dated with { Symbol = "BTC/USDT:USDT" };
-        exchange.Setup(x => x.GetInstrumentsAsync(dated.Connection, ct)).ReturnsAsync([
-            new TradingInstrument(dated.Listing, dated.Symbol, "Dated"),
-            new TradingInstrument(perpetual.Listing, perpetual.Symbol, "Perpetual")]);
+        exchange.Setup(x => x.GetInstrumentsAsync(dated.Connection, ct)).ReturnsAsync(
+        [
+            new CryptoFutureInstrument
+            {
+                Key = dated.Listing,
+                Symbol = dated.Symbol,
+                Name = "Dated",
+                Term = new FutureTerm.Dated(new DateOnly(2027, 12, 31))
+            },
+            new CryptoFutureInstrument
+            {
+                Key = perpetual.Listing,
+                Symbol = perpetual.Symbol,
+                Name = "Perpetual",
+                Term = new FutureTerm.Perpetual()
+            }
+        ]);
         var market = new Mock<IMarketDataService>();
         var requests = new List<CandleCacheKey>();
         market.Setup(x => x.SubscribeAsync(It.IsAny<CandleCacheKey>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))

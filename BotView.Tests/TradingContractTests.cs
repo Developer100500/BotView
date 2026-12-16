@@ -8,64 +8,94 @@ public sealed class TradingContractTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
 
-    /// <summary>Creates deterministic listing metadata for each price/quantity convention.</summary>
-    private static TradingInstrument Instrument(QuantityUnit quantityUnit, PriceQuotation quotation) => new TradingInstrument(
-        new InstrumentKey("MOEX", "test", "BOARD", "SEC"), "BOARD:SEC", "Test instrument", "RUB", LotSize: 10m, PriceStep: .01m,
-        QuantityUnit: quantityUnit, PriceQuotation: quotation,
-        FaceValue: 1000m, AccruedInterest: 25m, TickValue: 5m, ContractSize: .01m);
+    private static readonly CryptoSpotInstrument Spot = new CryptoSpotInstrument
+    {
+        Key = new InstrumentKey("binance", "spot", "", "BTC/USDT"),
+        Symbol = "BTC/USDT",
+        Name = "Bitcoin",
+        Currency = "USDT"
+    };
+
+    private static readonly StockInstrument Shares = new StockInstrument
+    {
+        Key = new InstrumentKey("MOEX", "shares", "TQBR", "SHARE"),
+        Symbol = "TQBR:SHARE",
+        Name = "Test shares",
+        Currency = "RUB",
+        LotSize = 10m
+    };
+
+    private static readonly BondInstrument Bond = new BondInstrument
+    {
+        Key = new InstrumentKey("MOEX", "bonds", "TQOB", "BOND"),
+        Symbol = "TQOB:BOND",
+        Name = "Test bond",
+        Currency = "RUB",
+        LotSize = 1m,
+        FaceValue = 1000m,
+        AccruedInterest = 25m
+    };
+
+    private static readonly TraditionalFutureInstrument TraditionalFuture = new TraditionalFutureInstrument
+    {
+        Key = new InstrumentKey("MOEX", "futures", "SPBFUT", "FUT"),
+        Symbol = "SPBFUT:FUT",
+        Name = "Test traditional future",
+        Currency = "RUB",
+        PriceStep = 10m,
+        TickValue = 5m,
+        Term = new FutureTerm.Unknown()
+    };
+
+    private static readonly CryptoFutureInstrument CryptoFuture = new CryptoFutureInstrument
+    {
+        Key = new InstrumentKey("binance", "futures", "", "BTC/USDT:USDT"),
+        Symbol = "BTC/USDT:USDT",
+        Name = "Bitcoin futures",
+        Currency = "USDT",
+        ContractSize = .01m,
+        Term = new FutureTerm.Perpetual(),
+        ContractKind = CryptoContractKind.Linear
+    };
 
     /// <summary>Checks money formulas and prevents futures notional from being treated as margin.</summary>
     [Fact]
     public void MonetaryValuesRespectLotsNominalAccruedInterestAndTickValue()
     {
-        var crypto = Instrument(QuantityUnit.BaseAsset, PriceQuotation.CurrencyPerUnit) with { Currency = "USDT" };
-
-        Assert.Equal(new Money(1000m, "USDT"), TradingValueCalculator.Calculate(crypto, .5m, 2000m));
-        var shares = Instrument(QuantityUnit.Lots, PriceQuotation.CurrencyPerUnit);
-
-        Assert.Equal(new Money(5000m, "RUB"), TradingValueCalculator.Calculate(shares, 2m, 250m));
-        var bond = Instrument(QuantityUnit.Lots, PriceQuotation.PercentOfFaceValue) with { LotSize = 1m };
-
-        Assert.Equal(new Money(2020m, "RUB"), TradingValueCalculator.Calculate(bond, 2m, 98.5m));
-        Assert.Equal(new Money(1970m, "RUB"), TradingValueCalculator.Calculate(bond, 2m, 98.5m, includeAccruedInterest: false));
-        var future = Instrument(QuantityUnit.Contracts, PriceQuotation.Points) with { PriceStep = 10m };
-
-        Assert.Equal(new Money(15000m, "RUB"), TradingValueCalculator.Calculate(future, 3m, 10000m));
-        var linearContract = Instrument(QuantityUnit.Contracts, PriceQuotation.CurrencyPerUnit);
-
-        Assert.Equal(new Money(60m, "RUB"), TradingValueCalculator.Calculate(linearContract, 3m, 2000m));
+        Assert.Equal(new Money(1000m, "USDT"), TradingValueCalculator.Calculate(Spot, .5m, 2000m));
+        Assert.Equal(new Money(5000m, "RUB"), TradingValueCalculator.Calculate(Shares, 2m, 250m));
+        Assert.Equal(new Money(2020m, "RUB"), TradingValueCalculator.Calculate(Bond, 2m, 98.5m));
+        Assert.Equal(new Money(1970m, "RUB"), TradingValueCalculator.Calculate(Bond, 2m, 98.5m, includeAccruedInterest: false));
+        Assert.Equal(new Money(15000m, "RUB"), TradingValueCalculator.Calculate(TraditionalFuture, 3m, 10000m));
+        Assert.Equal(new Money(60m, "USDT"), TradingValueCalculator.Calculate(CryptoFuture, 3m, 2000m));
     }
 
     /// <summary>Unknown valuation metadata and unsupported nonlinear formulas never produce invented money.</summary>
     [Fact]
     public void MissingOrUnsupportedValuationIsExplicitlyUnknown()
     {
-        var bond = Instrument(QuantityUnit.Lots, PriceQuotation.PercentOfFaceValue);
-        bond = bond with { AccruedInterest = null };
+        var bond = Bond with { AccruedInterest = null };
 
         Assert.Null(TradingValueCalculator.Calculate(bond, 1, 98));
         Assert.NotNull(TradingValueCalculator.Calculate(bond, 1, 98, includeAccruedInterest: false));
-        var future = Instrument(QuantityUnit.Contracts, PriceQuotation.Points);
 
-        Assert.Null(TradingValueCalculator.Calculate(future with { TickValue = null }, 1, 100));
-        Assert.Null(TradingValueCalculator.Calculate(future with { Currency = null }, 1, 100));
-        Assert.Null(TradingValueCalculator.Calculate(Instrument(QuantityUnit.Contracts, PriceQuotation.ProviderSpecific), 1, 100));
-        Assert.Null(TradingValueCalculator.Calculate(Instrument(QuantityUnit.BaseAsset, PriceQuotation.CurrencyPerUnit), decimal.MaxValue, 2));
-        var foreignShares = Instrument(QuantityUnit.Lots, PriceQuotation.CurrencyPerUnit) with { Currency = "USD" };
-        foreignShares = foreignShares with { SettlementCurrency = "RUB" };
+        Assert.Null(TradingValueCalculator.Calculate(TraditionalFuture with { TickValue = null }, 1, 100));
+        Assert.Null(TradingValueCalculator.Calculate(TraditionalFuture with { Currency = null }, 1, 100));
+        Assert.Null(TradingValueCalculator.Calculate(CryptoFuture with { ContractKind = CryptoContractKind.Inverse }, 1, 100));
+        Assert.Null(TradingValueCalculator.Calculate(Spot, decimal.MaxValue, 2));
+        var foreignShares = Shares with { Currency = "USD", SettlementCurrency = "RUB" };
 
         Assert.Null(TradingValueCalculator.Calculate(foreignShares, 1, 100));
     }
 
-    /// <summary>Missing units or quotation metadata cannot silently become base-asset monetary values.</summary>
+    /// <summary>Missing or invalid lot size prevents monetary valuation of a share listing.</summary>
     [Theory]
-    [InlineData(null, null)]
-    [InlineData(QuantityUnit.BaseAsset, null)]
-    [InlineData(null, PriceQuotation.CurrencyPerUnit)]
-    public void IncompleteInstrumentDescriptionHasUnknownValue(QuantityUnit? quantityUnit, PriceQuotation? quotation)
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void IncompleteInstrumentDescriptionHasUnknownValue(int? lotSize)
     {
-        var instrument = new TradingInstrument(new InstrumentKey("MOEX", "shares", "TQBR", "SEC"), "TQBR:SEC", "Security", "RUB",
-            QuantityUnit: quantityUnit, PriceQuotation: quotation);
+        var instrument = Shares with { LotSize = lotSize };
 
         Assert.Null(TradingValueCalculator.Calculate(instrument, 2, 100));
     }
@@ -74,8 +104,7 @@ public sealed class TradingContractTests
     [Fact]
     public void BondValuationUsesCurrentOutstandingNominal()
     {
-        var bond = Instrument(QuantityUnit.Lots, PriceQuotation.PercentOfFaceValue) with { LotSize = 1m };
-        bond = bond with { FaceValue = 600m };
+        var bond = Bond with { FaceValue = 600m };
 
         Assert.Equal(new Money(1232m, "RUB"), TradingValueCalculator.Calculate(bond, 2m, 98.5m));
     }
@@ -84,15 +113,14 @@ public sealed class TradingContractTests
     [Fact]
     public void OrderBookValuesBondLevelsBeforeGroupingAndDoesNotGuessMissingNominal()
     {
-        var bond = Instrument(QuantityUnit.Lots, PriceQuotation.PercentOfFaceValue) with { LotSize = 1m };
-        var market = new OrderBookMarket("BOND", "lots", "RUB", .01m, bond);
+        var market = new OrderBookMarket("BOND", "lots", "RUB", .01m, Bond);
         var book = new OrderBookSnapshot(market, new[] { new OrderBookLevel(98.50m, 2m) },
             new[] { new OrderBookLevel(98.52m, 1m) }, Now);
         var row = OrderBookLadder.Build(book, 1, 98.51m, 7, 4040m, OrderBookVolumeCurrency.Quote).Single(r => r.Price == 98.5m);
 
         Assert.Equal(2020m, row.Cost);
         Assert.Equal(.5, row.VolumeFraction);
-        var missing = bond with { FaceValue = null };
+        var missing = Bond with { FaceValue = null };
         var unknown = book with { Market = market with { Instrument = missing } };
         row = OrderBookLadder.Build(unknown, 1, 98.51m, 7, volumeCurrency: OrderBookVolumeCurrency.Quote).Single(r => r.Price == 98.5m);
 
@@ -108,6 +136,7 @@ public sealed class TradingContractTests
         var market = new ccxt.MarketInterface
         {
             symbol = "ETH/USDT",
+            baseCurrency = "ETH",
             quote = "USDT",
             spot = true,
             contract = false,
@@ -116,25 +145,27 @@ public sealed class TradingContractTests
             precision = new ccxt.Precision { amount = .001, price = .01 },
             limits = new ccxt.Limits { amount = new ccxt.MinMax { min = .01, max = 10 }, cost = new ccxt.MinMax { min = 5 } }
         };
-        var instrument = CcxtMarketDataProvider.MapInstrument(market, "binance", 4);
+        var instrument = Assert.IsType<CryptoSpotInstrument>(CcxtMarketDataProvider.MapInstrument(market, "binance", 4));
 
         Assert.Equal(new InstrumentKey("binance", "spot", "", "ETH/USDT"), instrument.Key);
         Assert.Equal(.01m, instrument.PriceStep);
-        Assert.Equal(.001m, instrument.QuantityStep);
-        Assert.Equal(5m, instrument.MinNotional);
+        Assert.Equal("ETH", instrument.BaseAsset);
+        Assert.Equal(.001m, instrument.Limits?.QuantityStep);
+        Assert.Equal(5m, instrument.Limits?.MinNotional);
         Assert.Equal(QuantityUnit.BaseAsset, instrument.QuantityUnit);
         Assert.Equal(PriceQuotation.CurrencyPerUnit, instrument.PriceQuotation);
         Assert.Equal("USDT", instrument.SettlementCurrency);
-        Assert.Null(instrument.ContractSize);
-        Assert.Null(CcxtMarketDataProvider.MapInstrument(market, "binance", 3).QuantityStep);
+        Assert.Null(CcxtMarketDataProvider.MapInstrument(market, "binance", 3).Limits?.QuantityStep);
     }
 
     /// <summary>Perpetual and dated contracts receive consistent keys, units and native settlement metadata.</summary>
     [Theory]
-    [InlineData("swap", "USDT", .01)]
-    [InlineData("future", "USDC", .001)]
-    public void CcxtContractMetadataComesFromTheNativeMarket(string type, string settlementCurrency, double contractSize)
+    [InlineData("swap", "USDT", .01, false)]
+    [InlineData("future", "USDC", .001, true)]
+    [InlineData("future", "USDT", .01, false)]
+    public void CcxtContractMetadataComesFromTheNativeMarket(string type, string settlementCurrency, double contractSize, bool hasExpiry)
     {
+        DateOnly? expiryDate = hasExpiry ? new DateOnly(2027, 12, 31) : null;
         var symbol = $"BTC/USDT:{settlementCurrency}";
         var market = new ccxt.MarketInterface
         {
@@ -143,6 +174,7 @@ public sealed class TradingContractTests
             type = type,
             spot = false,
             contract = true,
+            expiry = hasExpiry ? new DateTimeOffset(2027, 12, 31, 16, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds() : null,
             linear = true,
             contractSize = contractSize,
             settle = settlementCurrency,
@@ -150,18 +182,28 @@ public sealed class TradingContractTests
             limits = new ccxt.Limits { amount = new ccxt.MinMax { min = 1, max = 100 } }
         };
 
-        var instrument = CcxtMarketDataProvider.MapInstrument(market, "bybit", 4);
+        var instrument = Assert.IsType<CryptoFutureInstrument>(CcxtMarketDataProvider.MapInstrument(market, "bybit", 4));
 
         Assert.Equal(new InstrumentKey("bybit", "futures", "", symbol), instrument.Key);
         Assert.Equal(QuantityUnit.Contracts, instrument.QuantityUnit);
         Assert.Equal(PriceQuotation.CurrencyPerUnit, instrument.PriceQuotation);
+        Assert.Equal(CryptoContractKind.Linear, instrument.ContractKind);
         Assert.Equal((decimal)contractSize, instrument.ContractSize);
         Assert.Equal(settlementCurrency, instrument.SettlementCurrency);
         Assert.Equal("USDT", instrument.Currency);
         Assert.Equal(.1m, instrument.PriceStep);
-        Assert.Equal(1m, instrument.QuantityStep);
-        Assert.Equal(1m, instrument.MinQuantity);
-        Assert.Equal(100m, instrument.MaxQuantity);
+        Assert.Equal(1m, instrument.Limits?.QuantityStep);
+        Assert.Equal(1m, instrument.Limits?.MinQuantity);
+        Assert.Equal(100m, instrument.Limits?.MaxQuantity);
+
+        if (type == "swap")
+        {
+            Assert.IsType<FutureTerm.Perpetual>(instrument.Term);
+        }
+        else
+        {
+            Assert.Equal(expiryDate, Assert.IsType<FutureTerm.Dated>(instrument.Term).ExpiryDate);
+        }
     }
 
     /// <summary>Unavailable contract multipliers and settlement currencies remain unknown instead of defaulting to USDT.</summary>
@@ -182,10 +224,11 @@ public sealed class TradingContractTests
             settle = settlementCurrency
         };
 
-        var instrument = CcxtMarketDataProvider.MapInstrument(market, "binance", 4);
+        var instrument = Assert.IsType<CryptoFutureInstrument>(CcxtMarketDataProvider.MapInstrument(market, "binance", 4));
 
         Assert.Equal("futures", instrument.Key.Market);
         Assert.Equal(QuantityUnit.Contracts, instrument.QuantityUnit);
+        Assert.IsType<FutureTerm.Unknown>(instrument.Term);
         Assert.Null(instrument.ContractSize);
         Assert.Equal(settlementCurrency, instrument.SettlementCurrency);
         Assert.Null(TradingValueCalculator.Calculate(instrument, 1, 100));
@@ -208,11 +251,12 @@ public sealed class TradingContractTests
             settle = "BTC"
         };
 
-        var instrument = CcxtMarketDataProvider.MapInstrument(market, "bybit", 4);
+        var instrument = Assert.IsType<CryptoFutureInstrument>(CcxtMarketDataProvider.MapInstrument(market, "bybit", 4));
 
         Assert.Equal("futures", instrument.Key.Market);
         Assert.Equal(QuantityUnit.Contracts, instrument.QuantityUnit);
         Assert.Equal(PriceQuotation.ProviderSpecific, instrument.PriceQuotation);
+        Assert.Equal(inverse == true ? CryptoContractKind.Inverse : CryptoContractKind.Unknown, instrument.ContractKind);
         Assert.Equal("BTC", instrument.SettlementCurrency);
         Assert.Null(TradingValueCalculator.Calculate(instrument, 1, 100));
     }

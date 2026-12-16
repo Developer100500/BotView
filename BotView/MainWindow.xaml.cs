@@ -44,8 +44,7 @@ namespace BotView
             try
             {
                 var route = _viewModel.ChartKey;
-                var instrument = new TradingInstrument(route.Listing, route.Symbol, route.Symbol);
-                new Windows.InstrumentCommandSettingsWindow(App.BookCommands, route.Connection, instrument, true)
+                new Windows.InstrumentCommandSettingsWindow(App.BookCommands, route.Connection, route.Listing, route.Symbol, global: true)
                     { Owner = this }.ShowDialog();
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Трейлинг"); }

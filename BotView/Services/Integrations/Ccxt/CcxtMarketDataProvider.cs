@@ -90,7 +90,8 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
                         (m.swap == true || m.future == true) && m.quote == "USDT" : m.spot == true) &&
                     !string.IsNullOrWhiteSpace(m.symbol))
                 .Select(m => MapInstrument(m, Definition.Id, Convert.ToInt32(_client.Value.precisionMode)))
-                .Where(i => !_futures || (i.ContractSize > 0 && i.PriceStep > 0 && i.QuantityStep > 0))
+                .Where(i => !_futures || i is CryptoFutureInstrument
+                    { ContractSize: > 0, PriceStep: > 0, Limits.QuantityStep: > 0 })
                 .DistinctBy(m => m.Symbol, StringComparer.OrdinalIgnoreCase)
                 .OrderBy(m => m.Symbol, StringComparer.OrdinalIgnoreCase).ToArray();
 
@@ -109,23 +110,73 @@ public sealed class CcxtMarketDataProvider : IMarketDataProvider, IMarketMoversP
             throw new NotSupportedException("The CCXT market does not describe a spot or contract listing.");
         }
 
-        var instrumentMarket = isContract ? "futures" : "spot";
-        var quantityUnit = isContract ? QuantityUnit.Contracts : QuantityUnit.BaseAsset;
-        var priceQuotation = isContract && market.linear != true
-            ? PriceQuotation.ProviderSpecific
-            : PriceQuotation.CurrencyPerUnit;
-        var contractSize = isContract ? DecimalValue(market.contractSize) : null;
-        var settlementCurrency = isContract ? market.settle : market.quote;
+        var symbol = market.symbol!;
+        var key = new InstrumentKey(venue, isContract ? "futures" : "spot", "", symbol);
+        var priceStep = PrecisionStep(market.precision?.price, precisionMode);
+        var limits = new OrderLimits
+        {
+            QuantityStep = PrecisionStep(market.precision?.amount, precisionMode),
+            MinQuantity = DecimalValue(market.limits?.amount?.min),
+            MaxQuantity = DecimalValue(market.limits?.amount?.max),
+            MinPrice = DecimalValue(market.limits?.price?.min),
+            MaxPrice = DecimalValue(market.limits?.price?.max),
+            MinNotional = DecimalValue(market.limits?.cost?.min),
+            MaxNotional = DecimalValue(market.limits?.cost?.max)
+        };
 
-        return new TradingInstrument(
-            new InstrumentKey(venue, instrumentMarket, "", market.symbol!), market.symbol!, market.symbol!, market.quote,
-            PriceStep: PrecisionStep(market.precision?.price, precisionMode),
-            QuantityUnit: quantityUnit, PriceQuotation: priceQuotation,
-            QuantityStep: PrecisionStep(market.precision?.amount, precisionMode),
-            MinQuantity: DecimalValue(market.limits?.amount?.min), MaxQuantity: DecimalValue(market.limits?.amount?.max),
-            MinPrice: DecimalValue(market.limits?.price?.min), MaxPrice: DecimalValue(market.limits?.price?.max),
-            MinNotional: DecimalValue(market.limits?.cost?.min), MaxNotional: DecimalValue(market.limits?.cost?.max),
-            ContractSize: contractSize, SettlementCurrency: settlementCurrency);
+        if (!isContract)
+        {
+            return new CryptoSpotInstrument
+            {
+                Key = key,
+                Symbol = symbol,
+                Name = symbol,
+                BaseAsset = market.baseCurrency,
+                Currency = market.quote,
+                SettlementCurrency = market.quote,
+                PriceStep = priceStep,
+                Limits = limits
+            };
+        }
+
+        return new CryptoFutureInstrument
+        {
+            Key = key,
+            Symbol = symbol,
+            Name = symbol,
+            BaseAsset = market.baseCurrency,
+            Currency = market.quote,
+            SettlementCurrency = market.settle,
+            PriceStep = priceStep,
+            Limits = limits,
+            Term = MapFutureTerm(market),
+            ContractSize = DecimalValue(market.contractSize),
+            ContractKind = (market.linear, market.inverse) switch
+            {
+                (true, not true) => CryptoContractKind.Linear,
+                (not true, true) => CryptoContractKind.Inverse,
+                _ => CryptoContractKind.Unknown
+            }
+        };
+    }
+
+    /// <summary>Reads contract term flags and converts a valid CCXT expiry timestamp to its UTC date.</summary>
+    private static FutureTerm MapFutureTerm(ccxt.MarketInterface market)
+    {
+        if (market.swap == true || market.type == "swap")
+        {
+            return new FutureTerm.Perpetual();
+        }
+
+        DateOnly? date = null;
+        if (market.expiry is { } expiry && expiry > 0 && expiry <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())
+        {
+            date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(expiry).UtcDateTime);
+        }
+
+        return market.future == true || market.type == "future" || date.HasValue
+            ? new FutureTerm.Dated(date)
+            : new FutureTerm.Unknown();
     }
 
     /// <summary>Converts fixed tick/decimal-place precision; significant digits have no fixed step.</summary>

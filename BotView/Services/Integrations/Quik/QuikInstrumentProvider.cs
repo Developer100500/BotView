@@ -81,29 +81,9 @@ public sealed class QuikInstrumentProvider : IMarketDataProvider
                     var items = await Task.WhenAll(batch.Select(async code =>
                     {
                         var info = await client.GetSecurityAsync(classCode, code, token).ConfigureAwait(false);
-                        var name = code;
-
-                        if (!string.IsNullOrWhiteSpace(info.ShortName))
-                            name = info.ShortName.Trim();
-                        else if (!string.IsNullOrWhiteSpace(info.Name))
-                            name = info.Name.Trim();
-
-                        if (info.LotSize < 0 || !double.IsFinite(info.PriceStep) || info.PriceStep < 0)
-                            throw new InvalidOperationException($"Invalid instrument description {classCode}:{code}.");
-
                         var key = MoexMarkets.Key(classCode, code);
 
-                        return new TradingInstrument(key, $"{classCode}:{code}", name,
-                            LotSize: info.LotSize, PriceStep: info.PriceStep > 0 ? (decimal)info.PriceStep : null,
-                            QuantityUnit: key.Market == "futures" ? QuantityUnit.Contracts : QuantityUnit.Lots,
-                            PriceQuotation: key.Market switch
-                            {
-                                "bonds" => PriceQuotation.PercentOfFaceValue,
-                                "futures" => PriceQuotation.Points,
-                                _ => PriceQuotation.CurrencyPerUnit
-                            }, Expiry: key.Market == "futures" ? info.Maturity : null,
-                            Maturity: key.Market == "bonds" ? info.Maturity : null, Isin: info.Isin,
-                            DailyTurnover: info.DailyTurnover);
+                        return MapInstrument(key, info);
                     })).ConfigureAwait(false);
 
                     instruments.AddRange(items);
@@ -131,6 +111,63 @@ public sealed class QuikInstrumentProvider : IMarketDataProvider
         finally { _loadGate.Release(); }
     }
 
+    /// <summary>Maps the listing metadata shared by the catalog and the live trading reader.</summary>
+    internal static TradingInstrument MapInstrument(InstrumentKey key, QuikSecurityDescription info)
+    {
+        var symbol = $"{key.Board}:{key.SecurityId}";
+        if (info.LotSize < 0 || !double.IsFinite(info.PriceStep) || info.PriceStep < 0)
+        {
+            throw new InvalidOperationException($"Invalid instrument description {symbol}.");
+        }
+
+        var name = key.SecurityId;
+        if (!string.IsNullOrWhiteSpace(info.ShortName))
+            name = info.ShortName.Trim();
+        else if (!string.IsNullOrWhiteSpace(info.Name))
+            name = info.Name.Trim();
+
+        decimal? lotSize = info.LotSize > 0 ? info.LotSize : null;
+        decimal? priceStep = info.PriceStep > 0 ? (decimal)info.PriceStep : null;
+
+        return key.Market switch
+        {
+            "shares" => new StockInstrument
+            {
+                Key = key,
+                Symbol = symbol,
+                Name = name,
+                PriceStep = priceStep,
+                DailyTurnover = info.DailyTurnover,
+                LotSize = lotSize,
+                Isin = info.Isin
+            },
+            "bonds" => new BondInstrument
+            {
+                Key = key,
+                Symbol = symbol,
+                Name = name,
+                PriceStep = priceStep,
+                DailyTurnover = info.DailyTurnover,
+                LotSize = lotSize,
+                Isin = info.Isin,
+                Maturity = info.Maturity
+            },
+            "futures" => new TraditionalFutureInstrument
+            {
+                Key = key,
+                Symbol = symbol,
+                Name = name,
+                PriceStep = priceStep,
+                DailyTurnover = info.DailyTurnover,
+                LotSize = lotSize,
+                Isin = info.Isin,
+                Term = info.Maturity is { } date ? new FutureTerm.Dated(date) : new FutureTerm.Unknown()
+            },
+            _ => throw new NotSupportedException($"Unsupported QUIK market: {key.Market}.")
+        };
+    }
+
+    /// <summary>Releases the current client so the next load can reconnect.</summary>
     private async ValueTask CloseClientAsync()
     {
         var client = _client;

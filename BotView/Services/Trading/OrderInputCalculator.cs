@@ -23,10 +23,7 @@ public sealed class OrderInputCalculator
     {
         if (currency == OrderQuantityCurrency.Quote)
         {
-            var one = _instrument.Key.Venue == "MOEX"
-                ? TradingValueCalculator.Calculate(_instrument, 1, price)?.Amount
-                    ?? throw new ArgumentException("Monetary valuation metadata is unavailable.")
-                : price * ContractSize;
+            var one = OrderNotional(1m, price);
 
             if (one <= 0)
                 throw new ArgumentException("The monetary value must be positive.");
@@ -49,7 +46,7 @@ public sealed class OrderInputCalculator
     /// <summary>Calculates preview notional, without treating it as required margin.</summary>
     public decimal OrderNotional(decimal quantity, decimal price)
     {
-        return _instrument.Key.Venue == "MOEX"
+        return _instrument is SecurityInstrument or TraditionalFutureInstrument
             ? TradingValueCalculator.Calculate(_instrument, quantity, price)?.Amount
                 ?? throw new ArgumentException("Monetary valuation metadata is unavailable.")
             : quantity * price * ContractSize;
@@ -72,5 +69,5 @@ public sealed class OrderInputCalculator
 
     public TradingInstrument Instrument => _instrument;
 
-    private decimal ContractSize => _instrument.ContractSize ?? 1m;
+    private decimal ContractSize => (_instrument as CryptoFutureInstrument)?.ContractSize ?? 1m;
 }

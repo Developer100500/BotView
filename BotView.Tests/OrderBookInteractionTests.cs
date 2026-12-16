@@ -176,7 +176,14 @@ public sealed class OrderBookInteractionTests
         fixture.Adapter.Setup(s => s.FetchLastAsync(key, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => last == 0 ? throw new IOException("offline") : last);
         fixture.Adapter.Setup(s => s.FetchInstrumentAsync(key, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new TradingInstrument(key, key.SecurityId, "BTC", PriceStep: 1));
+            .ReturnsAsync(new CryptoFutureInstrument
+            {
+                Key = key,
+                Symbol = key.SecurityId,
+                Name = "BTC",
+                PriceStep = 1,
+                Term = new FutureTerm.Perpetual()
+            });
         fixture.Adapter.Setup(s => s.FetchPositionsAsync(key, It.IsAny<CancellationToken>()))
             .ReturnsAsync([new PositionSnapshot(key, leg, 3, QuantityUnit.Contracts, 100)]);
         fixture.Adapter.Setup(s => s.CreateMarketOrderAsync(It.IsAny<MarketOrderRequest>(), It.IsAny<CancellationToken>()))
@@ -220,7 +227,14 @@ public sealed class OrderBookInteractionTests
         var requests = new List<MarketOrderRequest>();
         fixture.Adapter.Setup(s => s.FetchLastAsync(key, It.IsAny<CancellationToken>())).ReturnsAsync(100m);
         fixture.Adapter.Setup(s => s.FetchInstrumentAsync(key, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new TradingInstrument(key, key.SecurityId, "BTC", PriceStep: 1));
+            .ReturnsAsync(new CryptoFutureInstrument
+            {
+                Key = key,
+                Symbol = key.SecurityId,
+                Name = "BTC",
+                PriceStep = 1,
+                Term = new FutureTerm.Perpetual()
+            });
         fixture.Adapter.Setup(s => s.FetchPositionsAsync(key, It.IsAny<CancellationToken>()))
             .ReturnsAsync([new PositionSnapshot(key, PositionSide.Long, 3, QuantityUnit.Contracts, 100)]);
         fixture.Adapter.Setup(s => s.FetchOpenOrdersAsync(key, It.IsAny<CancellationToken>())).ReturnsAsync(() => open.ToArray());
@@ -879,9 +893,17 @@ public sealed class OrderBookInteractionTests
             Adapter.SetupGet(s => s.Account).Returns(account);
             Adapter.SetupGet(s => s.CanExecuteTrades).Returns(true);
             Adapter.Setup(s => s.FetchInstrumentAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((InstrumentKey key, CancellationToken _) => new TradingInstrument(key, key.SecurityId, "Fake",
-                    QuantityUnit: futures ? QuantityUnit.Contracts : QuantityUnit.BaseAsset,
-                    PriceQuotation: PriceQuotation.CurrencyPerUnit, ContractSize: 1));
+                .ReturnsAsync((InstrumentKey key, CancellationToken _) => futures
+                    ? new CryptoFutureInstrument
+                    {
+                        Key = key,
+                        Symbol = key.SecurityId,
+                        Name = "Fake",
+                        Term = new FutureTerm.Perpetual(),
+                        ContractKind = CryptoContractKind.Linear,
+                        ContractSize = 1
+                    }
+                    : new CryptoSpotInstrument { Key = key, Symbol = key.SecurityId, Name = "Fake" });
             Adapter.Setup(s => s.FetchBalanceAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new AccountSnapshot(account, [new("USDT", 1000, 1000, 0)], [], [], DateTimeOffset.UtcNow));
             Adapter.Setup(s => s.FetchOpenOrdersAsync(It.IsAny<InstrumentKey>(), It.IsAny<CancellationToken>())).ReturnsAsync(Array.Empty<OrderSnapshot>());

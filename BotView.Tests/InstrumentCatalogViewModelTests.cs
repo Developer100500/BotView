@@ -5,6 +5,7 @@ using BotView.Configuration;
 using BotView.Database;
 using BotView.Models;
 using BotView.Services;
+using BotView.Services.Integrations.Quik;
 using BotView.ViewModels;
 using Moq;
 
@@ -16,9 +17,27 @@ public sealed class InstrumentCatalogViewModelTests
 
     private static readonly TradingInstrument[] Instruments =
     [
-        new(new("MOEX", "shares", "TQBR", "SBER"), "TQBR:SBER", "Sberbank", LotSize: 10, PriceStep: 0.01m),
-        new(new("MOEX", "bonds", "TQOB", "SU26238RMFS4"), "TQOB:SU26238RMFS4", "OFZ 26238"),
-        new(new("MOEX", "futures", "SPBFUT", "SiZ6"), "SPBFUT:SiZ6", "Dollar December")
+        new StockInstrument
+        {
+            Key = new InstrumentKey("MOEX", "shares", "TQBR", "SBER"),
+            Symbol = "TQBR:SBER",
+            Name = "Sberbank",
+            LotSize = 10,
+            PriceStep = .01m
+        },
+        new BondInstrument
+        {
+            Key = new InstrumentKey("MOEX", "bonds", "TQOB", "SU26238RMFS4"),
+            Symbol = "TQOB:SU26238RMFS4",
+            Name = "OFZ 26238"
+        },
+        new TraditionalFutureInstrument
+        {
+            Key = new InstrumentKey("MOEX", "futures", "SPBFUT", "SiZ6"),
+            Symbol = "SPBFUT:SiZ6",
+            Name = "Dollar December",
+            Term = new FutureTerm.Dated(new DateOnly(2026, 12, 17))
+        }
     ];
 
     [Fact]
@@ -226,7 +245,7 @@ public sealed class InstrumentCatalogViewModelTests
         const string bridgeError = "Для свечей запустите BotViewQuik.lua из комплекта BotView.";
         var options = new QuikConnectionOptions { Port = 34230 };
         var listing = MoexMarkets.Key(board, security);
-        var instrument = new TradingInstrument(listing, $"{board}:{security}", security);
+        var instrument = QuikInstrumentProvider.MapInstrument(listing, new QuikSecurityDescription(security, null, 1, .01));
         await using var exchange = new ExchangeService([new CatalogProvider()], maxRetryAttempts: 1);
 
         var data = new Mock<IMarketDataService>();
@@ -354,7 +373,15 @@ public sealed class InstrumentCatalogViewModelTests
         public CancellationToken HistoryToken { get; private set; }
 
         public Task<IReadOnlyList<TradingInstrument>> GetInstrumentsAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<TradingInstrument>>([new(new("binance", "spot", "", "BTC/USDT"), "BTC/USDT", "Bitcoin")]);
+            Task.FromResult<IReadOnlyList<TradingInstrument>>(
+            [
+                new CryptoSpotInstrument
+                {
+                    Key = new InstrumentKey("binance", "spot", "", "BTC/USDT"),
+                    Symbol = "BTC/USDT",
+                    Name = "Bitcoin"
+                }
+            ]);
 
         public async Task<Candle[]> GetCandlesAsync(InstrumentKey instrument, string timeframe, DateTimeOffset? beforeExclusive,
             int limit, CancellationToken ct = default)

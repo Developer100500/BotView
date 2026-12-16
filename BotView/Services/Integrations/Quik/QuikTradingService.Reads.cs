@@ -134,25 +134,40 @@ public sealed partial class QuikTradingService
         if (info is null || info.LotSize <= 0 || info.MinPriceStep <= 0)
             throw new InvalidOperationException("QUIK: отсутствуют размер лота или шаг цены.");
 
+        var description = new QuikSecurityDescription(info.ShortName, info.Name, info.LotSize, info.MinPriceStep,
+            info.IsinCode, ParseDate(info.MatDate));
+        var instrument = QuikInstrumentProvider.MapInstrument(key, description);
         var currency = NormalizeCurrency(await ParameterAsync(client, key, "CURRENCYID", ct));
-        bool futures = key.Market == "futures";
-        bool bonds = key.Market == "bonds";
-        var face = bonds ? await NumberAsync(client, key, "FACEVALUE", ct) ?? ParseNumber(info.FaceValue) : null;
-        var accrued = bonds ? await NumberAsync(client, key, "ACCRUEDINT", ct) : null;
-        var tickValue = futures ? await NumberAsync(client, key, "STEPPRICE", ct) : null;
-        var buyGo = futures ? await NumberAsync(client, key, "BUYDEPO", ct) : null;
-        var sellGo = futures ? await NumberAsync(client, key, "SELLDEPO", ct) : null;
+
+        if (instrument is BondInstrument bond)
+        {
+            var face = await NumberAsync(client, key, "FACEVALUE", ct) ?? ParseNumber(info.FaceValue);
+            var accrued = await NumberAsync(client, key, "ACCRUEDINT", ct);
+            instrument = bond with { FaceValue = face, AccruedInterest = accrued };
+        }
+        else if (instrument is TraditionalFutureInstrument future)
+        {
+            var tickValue = await NumberAsync(client, key, "STEPPRICE", ct);
+            var buyGo = await NumberAsync(client, key, "BUYDEPO", ct);
+            var sellGo = await NumberAsync(client, key, "SELLDEPO", ct);
+
+            instrument = future with
+            {
+                TickValue = tickValue,
+                BuyCollateral = buyGo is > 0 && currency is not null ? new Money(buyGo.Value, currency) : null,
+                SellCollateral = sellGo is > 0 && currency is not null ? new Money(sellGo.Value, currency) : null
+            };
+        }
+
         var min = await NumberAsync(client, key, "PRICEMIN", ct);
         var max = await NumberAsync(client, key, "PRICEMAX", ct);
-        var date = ParseDate(info.MatDate);
-        var instrument = new TradingInstrument(key, $"{key.Board}:{key.SecurityId}", info.ShortName ?? info.Name ?? key.SecurityId,
-            bonds ? NormalizeCurrency(info.FaceUnit) : currency, info.LotSize, (decimal)info.MinPriceStep,
-            Expiry: futures ? date : null, QuantityUnit: futures ? QuantityUnit.Contracts : QuantityUnit.Lots,
-            PriceQuotation: bonds ? PriceQuotation.PercentOfFaceValue : futures ? PriceQuotation.Points : PriceQuotation.CurrencyPerUnit,
-            MinPrice: min, MaxPrice: max, FaceValue: face, AccruedInterest: accrued, TickValue: tickValue, SettlementCurrency: currency,
-            Isin: info.IsinCode, Maturity: bonds ? date : null,
-            BuyCollateral: buyGo is > 0 && currency is not null ? new Money(buyGo.Value, currency) : null,
-            SellCollateral: sellGo is > 0 && currency is not null ? new Money(sellGo.Value, currency) : null);
+        instrument = instrument with
+        {
+            Currency = instrument is BondInstrument ? NormalizeCurrency(info.FaceUnit) : currency,
+            SettlementCurrency = currency,
+            Limits = new OrderLimits { MinPrice = min, MaxPrice = max }
+        };
+
         _instruments[key] = instrument;
         _metadataLoaded[key] = DateTimeOffset.UtcNow;
 
@@ -430,7 +445,7 @@ public sealed partial class QuikTradingService
         decimal? average;
         decimal? available = null;
 
-        if (key.Market == "futures")
+        if (instrument is TraditionalFutureInstrument)
         {
             var holding = await client.Trading.GetFuturesHolding(route.FirmId, route.TradeAccount, key.SecurityId, route.LimitKind).WaitAsync(_timeout, ct);
 
@@ -442,6 +457,9 @@ public sealed partial class QuikTradingService
         }
         else
         {
+            if (instrument is not SecurityInstrument { LotSize: > 0 and { } lotSize })
+                throw new InvalidOperationException("QUIK: отсутствует размер лота.");
+
             var holdings = await client.Trading.GetDepoLimits().WaitAsync(_timeout, ct);
             var holding = holdings.SingleOrDefault(h => h.FirmId == route.FirmId && h.TrdAccId == route.TradeAccount &&
                 h.ClientCode == route.ClientCode && h.LimitKindInt == route.LimitKind && h.SecCode == key.SecurityId);
@@ -449,20 +467,19 @@ public sealed partial class QuikTradingService
             if (holding is null)
                 return [];
 
-            quantity = holding.CurrentBalance / instrument.LotSize;
-            average = key.Market == "bonds" ? null : (decimal)holding.AweragePositionPrice;
+            quantity = holding.CurrentBalance / lotSize;
+            average = instrument is BondInstrument ? null : (decimal)holding.AweragePositionPrice;
             available = quantity >= 0
-                ? Math.Max(0, holding.CurrentBalance - holding.LockedSell) / instrument.LotSize
-                : Math.Max(0, -holding.CurrentBalance - holding.LockedBuy) / instrument.LotSize;
+                ? Math.Max(0, holding.CurrentBalance - holding.LockedSell) / lotSize
+                : Math.Max(0, -holding.CurrentBalance - holding.LockedBuy) / lotSize;
         }
 
         if (quantity == 0)
             return [];
 
         var side = quantity > 0 ? PositionSide.Long : PositionSide.Short;
-        var unit = key.Market == "futures" ? QuantityUnit.Contracts : QuantityUnit.Lots;
-
-        return [new PositionSnapshot(key, side, Math.Abs(quantity), unit, average is > 0 ? average : null, Hedged: false, AvailableQuantity: available)];
+        return [new PositionSnapshot(key, side, Math.Abs(quantity), instrument.QuantityUnit, average is > 0 ? average : null,
+            Hedged: false, AvailableQuantity: available)];
     }
 
     /// <summary>Keeps every account discriminator explicit instead of accepting partial routing matches.</summary>

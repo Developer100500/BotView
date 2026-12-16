@@ -31,7 +31,7 @@ public sealed class QuikInstrumentProviderTests
         Assert.Equal(1, created);
         Assert.Equal(3, instruments.Count);
         Assert.Equal(new[] { "TQBR", "TQOB", "SPBFUT" }, client.RequestedClasses);
-        var share = Assert.Single(instruments, i => i.Key.Market == "shares");
+        var share = Assert.IsType<StockInstrument>(Assert.Single(instruments, i => i.Key.Market == "shares"));
 
         Assert.Equal(new("MOEX", "shares", "TQBR", "SAME"), share.Key);
         Assert.Equal("TQBR:SAME", share.Symbol);
@@ -41,20 +41,19 @@ public sealed class QuikInstrumentProviderTests
         Assert.Equal(0.01m, share.PriceStep);
         Assert.Equal(QuantityUnit.Lots, share.QuantityUnit);
         Assert.Equal(PriceQuotation.CurrencyPerUnit, share.PriceQuotation);
-        Assert.Equal(PriceQuotation.PercentOfFaceValue, instruments.Single(i => i.Key.Market == "bonds").PriceQuotation);
-        var futures = instruments.Single(i => i.Key.Market == "futures");
+        var bond = Assert.IsType<BondInstrument>(Assert.Single(instruments, i => i.Key.Market == "bonds"));
+        Assert.Equal(PriceQuotation.PercentOfFaceValue, bond.PriceQuotation);
+        Assert.Equal(new DateOnly(2031, 4, 9), bond.Maturity);
+        var futures = Assert.IsType<TraditionalFutureInstrument>(Assert.Single(instruments, i => i.Key.Market == "futures"));
 
         Assert.Equal(QuantityUnit.Contracts, futures.QuantityUnit);
         Assert.Equal(PriceQuotation.Points, futures.PriceQuotation);
         Assert.Null(futures.TickValue);
-        Assert.All(instruments, i =>
-        {
-            Assert.Null(i.QuantityStep);
-            Assert.Null(i.MinQuantity);
-        });
+        Assert.Equal(new DateOnly(2027, 12, 16), Assert.IsType<FutureTerm.Dated>(futures.Term).ExpiryDate);
+        Assert.All(instruments, i => Assert.Null(i.Limits));
         Assert.Equal(3, instruments.Select(i => i.Symbol).Distinct().Count());
-        Assert.Equal("Full bond name", Assert.Single(instruments, i => i.Key.Market == "bonds").Name);
-        Assert.Equal("SAME", Assert.Single(instruments, i => i.Key.Market == "futures").Name);
+        Assert.Equal("Full bond name", bond.Name);
+        Assert.Equal("SAME", futures.Name);
         Assert.False(client.Disposed);
     }
 
@@ -224,6 +223,12 @@ public sealed class QuikInstrumentProviderTests
         public Task<QuikSecurityDescription> GetSecurityAsync(string classCode, string code, CancellationToken ct) =>
             Task.FromResult(new QuikSecurityDescription(classCode == "TQBR" ? "Sberbank" : "",
                 classCode == "TQOB" ? "Full bond name" : "", 10, 0.01,
+                Maturity: classCode switch
+                {
+                    "TQOB" => new DateOnly(2031, 4, 9),
+                    "SPBFUT" => new DateOnly(2027, 12, 16),
+                    _ => null
+                },
                 DailyTurnover: classCode == "TQBR" ? 12345.67m : null));
 
         public ValueTask DisposeAsync()

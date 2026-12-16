@@ -26,12 +26,20 @@ public sealed class InstrumentCommandSettingsWindow : Window
 
     /// <summary>Builds explicit parameter pages; editors update only the detached draft on Save.</summary>
     public InstrumentCommandSettingsWindow(BookCommandSettingsStore store, string connection, TradingInstrument instrument, bool global = false)
+        : this(store, connection, instrument.Key, instrument.Symbol, instrument.QuantityUnit,
+            instrument.SettlementCurrency ?? instrument.Currency, global)
+    {
+    }
+
+    /// <summary>Opens a draft even when the instrument's full trading metadata has not loaded.</summary>
+    internal InstrumentCommandSettingsWindow(BookCommandSettingsStore store, string connection, InstrumentKey instrument, string symbol,
+        QuantityUnit? quantityUnit = null, string? currency = null, bool global = false)
     {
         _store = store;
         _connection = connection;
-        _instrument = instrument.Key;
+        _instrument = instrument;
         _global = global;
-        var saved = _saved = store.Get(connection, instrument.Key);
+        var saved = _saved = store.Get(connection, instrument);
         _draft = saved.Copy() with
         {
             StopLoss = saved.StopLoss with { },
@@ -41,7 +49,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
             Stop = saved.Stop with { }
         };
 
-        Title = $"Настройки инструмента · {instrument.Symbol}";
+        Title = $"Настройки инструмента · {symbol}";
         Width = 680;
         Height = 720;
         MinWidth = 540;
@@ -54,7 +62,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
         Content = root;
         var notice = new TextBlock
         {
-            Text = $"{connection} · {instrument.Key.Board} · {instrument.Key.SecurityId}\n" +
+            Text = $"{connection} · {instrument.Board} · {instrument.SecurityId}\n" +
                 "Автозащита включается с быстрой торговлей. Локальный трейлинг требует запущенного BotView.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new(8),
@@ -77,8 +85,7 @@ public sealed class InstrumentCommandSettingsWindow : Window
         var volumes = Page(tabs, "Объёмы");
         volumes.Children.Add(new TextBlock
         {
-            Text = $"Количество: {instrument.QuantityUnit?.ToString() ?? "по метаданным"}; " +
-                $"валюта суммы: {instrument.SettlementCurrency ?? instrument.Currency ?? "неизвестна"}.",
+            Text = $"Количество: {quantityUnit?.ToString() ?? "по метаданным"}; валюта суммы: {currency ?? "неизвестна"}.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new(6)
         });

@@ -258,8 +258,16 @@ public sealed class BookCommandTests : IDisposable
             try
             {
                 var store = Store();
-                var window = new InstrumentCommandSettingsWindow(store, "quik:one", new TradingInstrument(Future, "SPBFUT:SAME", "Future", "RUB",
-                    QuantityUnit: QuantityUnit.Contracts, PriceQuotation: PriceQuotation.Points, SettlementCurrency: "RUB"));
+                var instrument = new TraditionalFutureInstrument
+                {
+                    Key = Future,
+                    Symbol = "SPBFUT:SAME",
+                    Name = "Future",
+                    Currency = "RUB",
+                    SettlementCurrency = "RUB",
+                    Term = new FutureTerm.Unknown()
+                };
+                var window = new InstrumentCommandSettingsWindow(store, "quik:one", instrument);
                 var root = (FrameworkElement)window.Content;
                 root.Measure(new Size(650, 650));
                 root.Arrange(new Rect(0, 0, 650, 650));

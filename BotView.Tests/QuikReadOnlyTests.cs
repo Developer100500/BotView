@@ -318,16 +318,14 @@ public sealed class QuikReadOnlyTests
     public async Task MonetaryCalculationUsesInstrumentUnits()
     {
         await using var service = new QuikTradingService(Profile, new FakeReadClient());
-        var shares = Instrument(Share) with { LotSize = 10 };
+        var shares = Assert.IsType<StockInstrument>(Instrument(Share)) with { LotSize = 10 };
         var calculator = new OrderInputCalculator(service, shares);
 
         Assert.Equal(2, calculator.ConvertQuantity(2500, 100, OrderQuantityCurrency.Quote));
         Assert.Equal(2000, calculator.OrderNotional(2, 100));
-        var future = Instrument(Future) with
+        var future = Assert.IsType<TraditionalFutureInstrument>(Instrument(Future)) with
         {
             PriceStep = 10,
-            QuantityUnit = QuantityUnit.Contracts,
-            PriceQuotation = PriceQuotation.Points,
             TickValue = 20,
             SettlementCurrency = "RUB"
         };
@@ -390,9 +388,12 @@ public sealed class QuikReadOnlyTests
     }
 
     /// <summary>Creates deterministic listing metadata with no dependency on the live terminal.</summary>
-    private static TradingInstrument Instrument(InstrumentKey key) => new TradingInstrument(key, $"{key.Board}:{key.SecurityId}", "Instrument", "RUB", 1, 1,
-        QuantityUnit: key == Future ? QuantityUnit.Contracts : QuantityUnit.Lots,
-        PriceQuotation: key == Future ? PriceQuotation.Points : PriceQuotation.CurrencyPerUnit, SettlementCurrency: "RUB");
+    private static TradingInstrument Instrument(InstrumentKey key) =>
+        QuikInstrumentProvider.MapInstrument(key, new QuikSecurityDescription("Instrument", null, 1, 1)) with
+        {
+            Currency = "RUB",
+            SettlementCurrency = "RUB"
+        };
 
     /// <summary>Creates detached depth for event ordering and recovery scenarios.</summary>
     private static OrderBookSnapshot Book(InstrumentKey key, decimal price) => new(

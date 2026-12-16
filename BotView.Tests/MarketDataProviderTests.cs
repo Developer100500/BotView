@@ -169,7 +169,14 @@ public sealed class MarketDataProviderTests
     private sealed class TestProvider(string id, Candle[] history, IReadOnlyList<string>? timeframes = null) : IMarketDataProvider
     {
         public ExchangeDefinition Definition { get; } = new(id, id, "", true, timeframes ?? ["1m", "1d"], "test", "MOEX");
-        public TradingInstrument Instrument { get; } = new(new("MOEX", "futures", "RFUD", "TESTF"), "TESTF", "Test future", "RUB");
+        public TradingInstrument Instrument { get; } = new TraditionalFutureInstrument
+        {
+            Key = new InstrumentKey("MOEX", "futures", "RFUD", "TESTF"),
+            Symbol = "TESTF",
+            Name = "Test future",
+            Currency = "RUB",
+            Term = new FutureTerm.Unknown()
+        };
         public ConcurrentQueue<(InstrumentKey Instrument, DateTimeOffset? Before, int Limit)> Requests { get; } = new();
         public Channel<CandleUpdate> Updates { get; } = Channel.CreateUnbounded<CandleUpdate>();
         public TaskCompletionSource StreamStopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

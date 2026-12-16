@@ -15,8 +15,24 @@ public sealed class OrderInputCalculatorTests
         var service = new Mock<ITradingService>(MockBehavior.Strict);
         service.Setup(s => s.AmountToPrecision(key, It.IsAny<decimal>()))
             .Returns((InstrumentKey _, decimal value) => decimal.Floor(value * 1000) / 1000);
-        var instrument = new TradingInstrument(key, "BTC/USDT", "Bitcoin", "USDT",
-            QuantityUnit: QuantityUnit.Contracts, PriceQuotation: PriceQuotation.CurrencyPerUnit, ContractSize: contractSize);
+        TradingInstrument instrument = market == "spot"
+            ? new CryptoSpotInstrument
+            {
+                Key = key,
+                Symbol = key.SecurityId,
+                Name = "Bitcoin",
+                Currency = "USDT"
+            }
+            : new CryptoFutureInstrument
+            {
+                Key = key,
+                Symbol = key.SecurityId,
+                Name = "Bitcoin futures",
+                Currency = "USDT",
+                ContractKind = CryptoContractKind.Linear,
+                ContractSize = contractSize,
+                Term = new FutureTerm.Perpetual()
+            };
         var calculator = new OrderInputCalculator(service.Object, instrument);
 
         var quantity = calculator.ConvertQuantity(100m, 300m, OrderQuantityCurrency.Quote);
@@ -34,8 +50,15 @@ public sealed class OrderInputCalculatorTests
     {
         var key = new InstrumentKey("binance", "futures", "", "BTC/USDT:USDT");
         var service = new Mock<ITradingService>(MockBehavior.Strict);
-        var instrument = new TradingInstrument(key, key.SecurityId, "Bitcoin futures",
-            QuantityUnit: QuantityUnit.Contracts, PriceQuotation: PriceQuotation.CurrencyPerUnit, ContractSize: contractSize);
+        var instrument = new CryptoFutureInstrument
+        {
+            Key = key,
+            Symbol = key.SecurityId,
+            Name = "Bitcoin futures",
+            ContractKind = CryptoContractKind.Linear,
+            ContractSize = contractSize,
+            Term = new FutureTerm.Perpetual()
+        };
         var calculator = new OrderInputCalculator(service.Object, instrument);
 
         Assert.Equal(expected, calculator.EstimateInitialMargin(2m, 200m, leverage));
@@ -50,7 +73,8 @@ public sealed class OrderInputCalculatorTests
         var service = new Mock<ITradingService>(MockBehavior.Strict);
         service.Setup(s => s.AmountToPrecision(key, 2.1234m)).Returns(2.123m);
         service.Setup(s => s.PriceToPrecision(key, 100.129m)).Returns(100.12m);
-        var calculator = new OrderInputCalculator(service.Object, new TradingInstrument(key, "ETH/USDT", "Ethereum"));
+        var instrument = new CryptoSpotInstrument { Key = key, Symbol = "ETH/USDT", Name = "Ethereum" };
+        var calculator = new OrderInputCalculator(service.Object, instrument);
 
         Assert.Equal(2.123m, calculator.ConvertQuantity(2.1234m, 0m, OrderQuantityCurrency.Base));
         Assert.Equal(100.12m, calculator.PriceToPrecision(100.129m));

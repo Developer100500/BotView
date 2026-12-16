@@ -105,7 +105,7 @@ public sealed partial class MainWindowViewModel
             .Where(row => row.Type == SelectedCatalogCategory &&
                 (query.Length == 0 || row.Ticker.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                  row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                 row.Instrument.Isin?.Contains(query, StringComparison.OrdinalIgnoreCase) == true))
+                 row.Isin?.Contains(query, StringComparison.OrdinalIgnoreCase) == true))
             .OrderByDescending(row => row.DailyTurnover)
             .ToArray();
         OnPropertyChanged(nameof(CatalogRows));

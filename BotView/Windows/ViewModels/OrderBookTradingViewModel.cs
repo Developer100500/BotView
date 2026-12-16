@@ -115,8 +115,9 @@ public sealed partial class OrderBookViewModel
                             ? _trading?.ValueOf(TradingInstrument, p.Quantity, currentPrice) : null;
                         var initial = p.AveragePrice is > 0
                             ? _trading?.ValueOf(TradingInstrument, p.Quantity, p.AveragePrice.Value) : null;
-                        var units = p.QuantityUnit == QuantityUnit.Lots && TradingMetadata?.LotSize is > 0
-                            ? $" ({Format(p.Quantity * TradingMetadata.LotSize)} шт.)" : "";
+                        var units = p.QuantityUnit == QuantityUnit.Lots &&
+                            TradingMetadata is SecurityInstrument { LotSize: > 0 and { } lotSize }
+                            ? $" ({Format(p.Quantity * lotSize)} шт.)" : "";
                         var valueText = valuation is { } value ? $" · {Format(value.Amount)} {value.Currency}" : "";
                         if (valuation is { } current && initial is { } entry && entry.Currency == current.Currency)
                         {
@@ -276,13 +277,14 @@ public sealed partial class OrderBookViewModel
             if (!IsQuik || TradingMetadata is not { } metadata)
                 return "";
 
-            if (metadata.Key.Market == "bonds")
-                return $"Номинал {metadata.FaceValue?.ToString() ?? "—"} · НКД {metadata.AccruedInterest?.ToString() ?? "—"} {metadata.Currency}";
-
-            if (metadata.Key.Market == "futures")
-                return $"ГО Buy {metadata.BuyCollateral?.Amount.ToString() ?? "—"} · Sell {metadata.SellCollateral?.Amount.ToString() ?? "—"} {metadata.SettlementCurrency}";
-
-            return "";
+            return metadata switch
+            {
+                BondInstrument bond =>
+                    $"Номинал {bond.FaceValue?.ToString() ?? "—"} · НКД {bond.AccruedInterest?.ToString() ?? "—"} {bond.Currency}",
+                TraditionalFutureInstrument future =>
+                    $"ГО Buy {future.BuyCollateral?.Amount.ToString() ?? "—"} · Sell {future.SellCollateral?.Amount.ToString() ?? "—"} {future.SettlementCurrency}",
+                _ => ""
+            };
         }
     }
 

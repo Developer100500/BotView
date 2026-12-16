@@ -203,8 +203,15 @@ public partial class OrderBookWindow : Window, ICommandInvocationHandler
     {
         try
         {
-            new InstrumentCommandSettingsWindow(_store, _viewModel.ConnectionId, _viewModel.ListedInstrument)
-            { Owner = this }.ShowDialog();
+            var instrument = _viewModel.ListedInstrument;
+            var window = instrument is not null
+                ? new InstrumentCommandSettingsWindow(_store, _viewModel.ConnectionId, instrument)
+                : new InstrumentCommandSettingsWindow(_store, _viewModel.ConnectionId, _viewModel.TradingInstrument, _viewModel.Symbol,
+                    _viewModel.IsFutures ? QuantityUnit.Contracts : QuantityUnit.BaseAsset,
+                    _viewModel.Symbol.Split('/').Last().Split(':')[0]);
+
+            window.Owner = this;
+            window.ShowDialog();
             _commands?.Reload();
         }
         catch (Exception ex) { CommandStatus.Text = ex.Message; }

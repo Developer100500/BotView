@@ -36,50 +36,33 @@ public static class TradingValueCalculator
             return null;
         }
 
-        decimal? value = null;
-
-        switch (instrument.PriceQuotation)
+        decimal? value = instrument switch
         {
-            case PriceQuotation.CurrencyPerUnit:
-                var units = Units(instrument, quantity);
-
-                if (units.HasValue)
-                    value = price * units.Value;
-
-                break;
-
-            case PriceQuotation.PercentOfFaceValue:
-                var securities = Units(instrument, quantity);
-
-                if (instrument.QuantityUnit == QuantityUnit.Contracts || securities is null || instrument.FaceValue is not > 0 ||
-                    includeAccruedInterest && instrument.AccruedInterest is null)
-                {
-                    return null;
-                }
-
-                value = securities.Value * (price * instrument.FaceValue.Value / 100m +
-                    (includeAccruedInterest ? instrument.AccruedInterest!.Value : 0));
-                break;
-
-            case PriceQuotation.Points:
-                if (instrument.QuantityUnit != QuantityUnit.Contracts || instrument.PriceStep is not > 0 || instrument.TickValue is not > 0)
-                {
-                    return null;
-                }
-
-                value = quantity * price / instrument.PriceStep.Value * instrument.TickValue.Value;
-                break;
-        }
+            CryptoSpotInstrument => price * quantity,
+            StockInstrument { LotSize: > 0 and { } lotSize } => price * (quantity * lotSize),
+            BondInstrument bond => CalculateBond(bond, quantity, price, includeAccruedInterest),
+            TraditionalFutureInstrument { PriceStep: > 0 and { } step, TickValue: > 0 and { } tickValue } =>
+                quantity * price / step * tickValue,
+            CryptoFutureInstrument { ContractKind: CryptoContractKind.Linear, ContractSize: > 0 and { } contractSize } =>
+                price * (quantity * contractSize),
+            _ => null
+        };
 
         return value.HasValue ? new Money(value.Value, currency) : null;
     }
 
-    /// <summary>Converts provider order quantities only when the underlying multiplier is known.</summary>
-    private static decimal? Units(TradingInstrument instrument, decimal quantity) => instrument.QuantityUnit switch
+    /// <summary>Values each security using current nominal and, when requested, accrued interest.</summary>
+    private static decimal? CalculateBond(BondInstrument bond, decimal quantity, decimal price, bool includeAccruedInterest)
     {
-        QuantityUnit.BaseAsset or QuantityUnit.Units => quantity,
-        QuantityUnit.Lots when instrument.LotSize > 0 => quantity * instrument.LotSize,
-        QuantityUnit.Contracts when instrument.ContractSize is > 0 => quantity * instrument.ContractSize.Value,
-        _ => null
-    };
+        if (bond.LotSize is not (> 0 and { } lotSize) || bond.FaceValue is not (> 0 and { } faceValue) ||
+            includeAccruedInterest && bond.AccruedInterest is null)
+        {
+            return null;
+        }
+
+        var securities = quantity * lotSize;
+        var accrued = includeAccruedInterest ? bond.AccruedInterest.GetValueOrDefault() : 0m;
+
+        return securities * (price * faceValue / 100m + accrued);
+    }
 }
